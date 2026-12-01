@@ -1,0 +1,738 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#5AA9F0">
+<title>沉书</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<script>
+/* 首帧之前就把背景图挂上，别等 app.js 跑完。
+   原来背景图是 app.js 里异步应用的：页面先按主题刷成蓝色渐变，
+   等 JS 读到设置再换成图 —— 中间那一两秒顶上就留着一条蓝横幅，
+   看着像没加载完。这段同步跑在 <body> 开头，首帧就是最终样子。
+   读的是 localStorage 里那份 settings（和 app.js 同一个 key）。 */
+(function () {
+  try {
+    // key 是 ys_settings（app.js 里 LS 的前缀是 'ys_'）
+    var raw = localStorage.getItem('ys_settings');
+    if (!raw) return;
+    var st = JSON.parse(raw);
+    var url = st && st.bg;
+    if (!url) return;
+    var b = document.body;
+    if (!b) {
+      // body 还没解析出来，等它一出现就挂
+      document.addEventListener('DOMContentLoaded', function () {
+        document.body.style.setProperty('--bg-img', 'url("' + url + '")');
+        document.body.classList.add('has-bg');
+      });
+      return;
+    }
+    b.style.setProperty('--bg-img', 'url("' + url + '")');
+    b.classList.add('has-bg');
+  } catch (e) {}
+})();
+</script>
+<!-- 顶栏：这块屏幕区域在 WebView 上会被合成成黑带（改 CSS 碰不到，
+     实测计算样式和像素采样都是蓝的、屏幕上却是黑的，还会残留旧画面）。
+     所以这里什么都不放，只当占位，别让内容顶到状态栏底下。
+     ⚠️ 返回键不能放这里 —— 放进去会被黑带盖住，看不见也点不到。
+     真正的返回键在下面 #headBar 里。 -->
+<div id="topbar"></div>
+
+<!-- 头部功能条：黑带下沿第一行，也是唯一一行。
+     左边返回键、中间标题、右边「小说/漫画」板块切换，全在这一行里，
+     不再各占一行（那样既费纵向空间，中间那行还没背景不好看）。
+     加新板块：这里多一个 button，再到 app.js 的 VIEW_OF_SECT 登记。 -->
+<div id="headBar">
+  <button id="btnBack" class="nav-back" style="display:none">‹</button>
+  <div id="navTitle" class="head-title">沉书</div>
+  <div id="sectTabs">
+    <button class="sect-tab active" data-sect="novel">小说</button>
+    <button class="sect-tab" data-sect="comic">漫画</button>
+  </div>
+</div>
+
+<!-- ═══ 漫画板块 ═══
+     结构和小说板同构：快捷搜索 → 榜单 → 封面网格。
+     点封面进 view-comic-detail，再进 view-comic-toc，最后 view-comic-read。 -->
+<div id="view-comic" class="view">
+  <!-- 搜索区：和小说首页同一套 .search-card 结构 ——
+       一个玻璃大框，框里上面搜索条，下面一行「最近搜索 · 词1 · 词2 … 清空」。
+       原来漫画这边用的是 .quick-search + 竖排历史，两边长得不一样，
+       现在统一成小说那套，切板块时视觉不跳。 -->
+  <div class="search-card">
+    <div class="qs-inner">
+      <span class="qs-ico">🔍</span>
+      <input id="cqsInput" type="search" placeholder="搜漫画名 / 作者" autocomplete="off">
+      <button id="cqsClear" class="qs-clear" style="display:none">✕</button>
+    </div>
+    <div id="cqsHistory" class="qs-history" style="display:none">
+      <span class="qs-h-title">最近搜索</span>
+      <div id="cqsHistoryList" class="qs-h-inline"></div>
+      <span class="qs-h-clear" id="cqsHistoryClear">清空</span>
+    </div>
+  </div>
+
+  <!-- 筛选区：和小说首页的「热门推荐」框同一个布局 ——
+       左边竖排标题、一根竖线、右边选项条。
+       漫画这边有两组选项（地区/语种 和 榜单），所以竖排标题叫「分类」，
+       两组选项在同一个框里上下排，中间用一根细线分开，
+       这样切板块时两块框的骨架是一模一样的。 -->
+  <div class="rec-box comic-filter">
+    <div class="rec-bar">
+      <div class="rec-title">分类</div>
+      <div class="rec-divider"></div>
+      <!-- 两组选项包在一个竖列容器里：外面 rec-bar 是 flex，
+           直接塞两个兄弟的话 wrap 会把竖排标题和第一组拆到不同行，
+           标题就跑到框外去了。包一层，标题永远在左边一竖条。 -->
+      <div class="cf-col">
+        <div class="rank-tabs in-box" id="comicRegion"></div>
+        <!-- 榜单（只有看「全部」时才有意义，其余时候整条收起） -->
+        <div class="rank-tabs in-box" id="comicTabs">
+          <button class="rank-tab active" data-path="hots">人气推荐</button>
+          <button class="rank-tab" data-path="dayup">热门更新</button>
+          <button class="rank-tab" data-path="newss">最新上架</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div id="comicGrid" class="comic-grid"></div>
+  <div id="comicHint" class="hint"></div>
+  <div class="comic-more">
+    <button id="comicMore" class="btn">加载更多</button>
+  </div>
+</div>
+
+<!-- ═══ 漫画搜索结果 ═══ -->
+<div id="view-comic-search" class="view">
+  <!-- 和小说搜索页同一套：返回键 + 输入框 + 搜索键挤一行，
+       不再让返回键在头部条里单占一格、搜索框另起一行。 -->
+  <div class="searchbox">
+    <button id="btnComicSearchBack" class="searchback">‹</button>
+    <input id="cq" type="search" placeholder="漫画名 / 作者" autocomplete="off">
+    <button id="btnComicSearch">搜索</button>
+  </div>
+  <div id="comicSearchHint" class="hint"></div>
+  <div id="comicSearchList" class="comic-grid"></div>
+</div>
+
+<!-- ═══ 漫画详情 ═══ -->
+<!-- 漫画详情：和小说详情同一个骨架 ——
+     上面 #comicDetailBox 是可滚动的信息区，
+     下面 #comicDetailActs 是钉在屏幕最底的按钮条。
+     原来按钮是塞在滚动区里的，简介一长就跟着往下跑，
+     用户得滚到底才能点「看目录」，跟小说那种"按钮永远在手下"不一致。 -->
+<div id="view-comic-detail" class="view detail-view">
+  <div id="comicDetailBox" class="detail-scroll"></div>
+  <div id="comicDetailActs" class="detail-acts"></div>
+</div>
+
+<!-- ═══ 漫画目录 ═══ -->
+<div id="view-comic-toc" class="view">
+  <!-- 和小说目录同一套头：一条说明 + 一条工具行。
+       工具行里三块，从左到右：总话数 / 分段下拉 / 正序倒序。
+       分段下拉是为了几千话的漫画 —— 靠手指从头滑到第 2000 话不现实。 -->
+  <div class="toc-head">
+    <div id="comicTocHint" class="toc-count">载入目录…</div>
+    <div class="toc-tools">
+      <button id="comicTocJumpBtn" class="toc-jump">1 - 50</button><select id="comicTocJump" class="toc-jump-native" aria-hidden="true"></select>
+      <button id="comicTocOrder" class="toc-order">正序</button>
+    </div>
+  </div>
+  <div id="comicTocList" class="ctoc-list"></div>
+</div>
+
+<!-- ═══ 漫画阅读器（竖排图片流）═══ -->
+<div id="view-comic-read" class="view comic-reader">
+  <div id="cReadTop" class="c-read-top">
+    <button id="btnCReadBack" class="icon-btn">‹</button>
+    <div id="cReadTitle" class="c-read-title"></div>
+    <button id="btnCReadSheet" class="icon-btn">☰</button>
+  </div>
+  <div class="c-read-scroll" id="cReadScroll">
+    <div id="cReadBody" class="c-read-body"></div>
+    <div id="cReadFoot" class="c-read-foot"></div>
+  </div>
+  <!-- 话目录抽屉：和小说阅读器一样，就地弹出、在当前位置翻话，
+       不再「跳走整个页面」。点右边那条缝或 ✕ 收起来，读完还在原地。 -->
+  <div id="cRdTocMask" class="rd-toc-mask"></div>
+  <div id="cRdTocTray" class="rd-toc-tray">
+    <div class="rd-toc-head">
+      <div class="rd-toc-name" id="cRdTocName">目录</div>
+      <div class="rd-toc-count" id="cRdTocCount"></div>
+      <button id="cRdTocClose" class="rd-toc-close">✕</button>
+    </div>
+    <div class="rd-toc-tools">
+      <button id="cRdTocJump" class="toc-jump">1 - 50</button>
+      <button id="cRdTocOrder" class="toc-order">正序</button>
+    </div>
+    <div id="cRdTocList" class="rd-toc-list"></div>
+  </div>
+  <div id="cReadBar" class="c-read-bar">
+    <button id="btnCPrev">上一话</button>
+    <button id="btnCCat">目录</button>
+    <button id="btnCNext">下一话</button>
+  </div>
+</div>
+
+<!-- ═══ 主页（推荐 + 书架）═══ -->
+<div id="view-shelf" class="view active">
+  <!-- 搜索区：整块一个大框，框里上面是搜索框，下面一行
+       「最近搜索 · 词1 · 词2 … 清空」——标签紧跟在标题后面，
+       不再另起一排，省一行高度也不会显得空。 -->
+  <div class="search-card">
+    <div class="qs-inner">
+      <span class="qs-ico">🔍</span>
+      <input id="qsInput" type="search" placeholder="搜书名 / 作者" autocomplete="off">
+      <button id="qsClear" class="qs-clear" style="display:none">✕</button>
+    </div>
+    <div id="qsHistory" class="qs-history" style="display:none">
+      <span class="qs-h-title">最近搜索</span>
+      <div id="qsHistoryList" class="qs-h-inline"></div>
+      <span class="qs-h-clear" id="qsHistoryClear">清空</span>
+    </div>
+  </div>
+
+
+  <!-- 3D 书脊选书：单独一个框，别让它飘在背景图上 -->
+  <div class="stage-card">
+    <div id="bookStage">
+      <div id="bookRack"></div>
+    </div>
+    <div id="bookCaption"></div>
+  </div>
+
+  <!-- 推荐区：整块收进一个白描边的玻璃卡里，和漫画板那块同一个路子。
+       里面分两排：上面是「热门推荐 + 换一批 + 周/月榜类」，
+       下面是「收藏/月点/周点/最新入库/新书/最近更新」这些按钮。
+       原来这些按钮直接铺在背景图上，没有容器托着，看着散。 -->
+  <!-- 推荐区：一个大框装住「选项条 + 书封网格」。
+       选项条在最上面，左边「热门推荐」竖排、中间一条竖线、右边两排选项，
+       换一批钉在选项区右下角。
+       框用外描边渐变（上浅下深），跟下面的书封一起切出来——
+       要点是让这条选项条看着是"压在内容上面"的一层，不是另起一段。 -->
+  <div id="recommendSection" class="rec-box">
+    <div class="rec-bar">
+      <div class="rec-title">热门推荐</div>
+      <div class="rec-divider"></div>
+      <!-- 「换一批」直接跟在最后一个选项后面，同排走，
+           不再单独占一行（那样白吃一行高度）。 -->
+      <div class="rank-tabs in-box" id="rankTabs">
+        <button class="rank-tab active" data-path="goodnum|1">收藏榜</button>
+        <button class="rank-tab" data-path="monthvisit|1">月点击</button>
+        <button class="rank-tab" data-path="weekvisit|1">周点击</button>
+        <button class="rank-tab" data-path="postdate|1">最新入库</button>
+        <button class="rank-tab" data-path="newhot|1">新书榜</button>
+        <button class="rank-tab" data-path="lastupdate|1">最近更新</button>
+        <!-- 「换一批」放在所有选项末尾，纯文字无框（跟最早的样子一样），
+             靠 margin-left:auto 推到最后一排最右边，不单独占一行。 -->
+        <span class="rank-refresh" id="rankRefresh">换一批</span>
+      </div>
+    </div>
+    <div id="rankList" class="rank-list"></div>
+    <div id="rankHint" class="hint"></div>
+  </div>
+</div>
+
+
+<!-- ═══ 书架 ═══ -->
+<div id="view-bookshelf" class="view">
+  <!-- 标题已经在头部条 #navTitle 里了，这里不再重复一遍，
+       只留右侧的本数统计 -->
+  <div class="sec-head" style="padding-top:4px">
+    <span class="sec-more" id="bsCount">0 本</span>
+    <!-- 编辑：进编辑态后每本书上出现「置顶 / 删除」两个键。
+         只在小说书架显示（漫画那边还没这套数据）。 -->
+    <button class="bs-edit" id="bsEdit">编辑</button>
+  </div>
+  <div id="bsEmpty" class="home-empty">
+    <p>书架还空着</p>
+    <p class="dim">去「发现」挑一本</p>
+  </div>
+  <div id="bsList" class="shelf"></div>
+</div>
+
+<!-- ═══ 我的 ═══ -->
+<div id="view-mine" class="view">
+  <!-- 个人中心。星稀画的精确版：
+       左边一个统计框（数字列 + 竖排「小说」标签），
+       中间头像，下面名字，
+       右边一个统计框（竖排「漫画」标签 + 数字列）。
+       两个框左右对称，标签都靠外侧（小说在左、漫画在右），
+       所以右边那个框是「标签在前、数字在后」的镜像结构。
+       最下面一个「编辑」按钮，不再用右上角那个小铅笔。 -->
+  <div class="mine-head">
+    <!-- 左框：标题「小说」横在顶上，下面两列竖排（书架 / 历史），数字落在列底。
+         列的顺序是「书架在外、历史在内」，右边那个框镜像过来。 -->
+    <div class="mh-box">
+      <div class="mh-title">小说</div>
+      <div class="mh-cols">
+        <div class="mh-col">
+          <span class="mh-colname">书架</span>
+          <span class="mh-num" id="mhNovelShelf">0</span>
+        </div>
+        <div class="mh-col">
+          <span class="mh-colname">历史</span>
+          <span class="mh-num" id="mhNovelHist">0</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="mh-mid">
+      <div class="avatar" id="mineAvatar">沉</div>
+      <div class="mine-name" id="mineName">未登录</div>
+    </div>
+
+    <div class="mh-box">
+      <div class="mh-title">漫画</div>
+      <div class="mh-cols">
+        <div class="mh-col">
+          <span class="mh-colname">历史</span>
+          <span class="mh-num" id="mhComicHist">0</span>
+        </div>
+        <div class="mh-col">
+          <span class="mh-colname">书架</span>
+          <span class="mh-num" id="mhComicShelf">0</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- 阅历：看过的、在追的 -->
+  <div class="mine-card">
+    <div class="mine-cat">阅历</div>
+    <div class="mine-rows">
+      <div class="mine-row" data-go="history">
+        <span class="mr-ico">◷</span><span class="mr-t">观看历史</span>
+        <span class="mr-badge" id="mrHist"></span>
+      </div>
+      <div class="mine-row" data-go="updates">
+        <span class="mr-ico">◔</span><span class="mr-t">我的订阅和追更</span>
+        <span class="mr-badge" id="mrUpd"></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 资源：这里管的是「每个板块用哪些书源」。
+       点「小说」= 打开小说的书源列表（原来的书源管理搬到这），
+       不是跳到小说首页 —— 首页在底部 tab「发现」那儿。
+       「漫画」现在还没有源，先挂个空壳，等漫画源接上再填。 -->
+  <div class="mine-card">
+    <div class="mine-cat">资源</div>
+    <div class="mine-rows">
+      <div class="mine-row" id="mineSectNovel">
+        <span class="mr-ico">▤</span><span class="mr-t">小说</span>
+        <span class="mr-badge" id="mineNovelSrc">0 个源</span>
+      </div>
+      <div class="mine-row" id="mineSectComic">
+        <span class="mr-ico">▥</span><span class="mr-t">漫画</span>
+        <span class="mr-badge" id="mineComicSrc">暂无源</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 个人：外观 + 书源，都留在这（设置页已拆掉，没别的地方放） -->
+  <div class="mine-card">
+    <div class="mine-cat">个性化</div>
+    <div class="mine-rows">
+      <div class="mine-row" id="mineThemeRow">
+        <span class="mr-ico">◐</span><span class="mr-t">配色</span>
+        <span class="mr-badge" id="mineThemeNow">小可</span>
+      </div>
+      <div class="mine-row" id="mineBgRow">
+        <span class="mr-ico">▣</span><span class="mr-t">背景图</span>
+        <span class="mr-badge" id="mineBgNow">未设置</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 关于：点开弹窗，写明创作者。没有左侧分类标签 -->
+  <!-- 系统：和「阅历 / 资源 / 个性化」同样的左标签结构。
+       右边上面一行「缓存」，点开是这个下拉式的四个子项，各自带占用；
+       下面一行「关于沉书」。 -->
+  <div class="mine-card">
+    <div class="mine-cat">系统</div>
+    <div class="mine-rows">
+      <div class="mine-row" id="mineCacheRow">
+        <span class="mr-ico">▤</span><span class="mr-t">缓存</span>
+        <span class="mr-badge" id="mineCacheTotal">0 B</span>
+        <span class="mr-arrow" id="mineCacheArrow">▾</span>
+      </div>
+      <!-- 下拉区：四个子项，右边显示各自占用 -->
+      <div class="cache-sub" id="cacheSub">
+        <div class="cache-item" id="ckNovelPre">
+          <span class="ci-dot novel"></span>
+          <span class="ci-t">缓存 · 小说</span>
+          <span class="ci-v" id="ckNovelPreVal">0 B</span>
+        </div>
+        <div class="cache-item" id="ckComicPre">
+          <span class="ci-dot comic"></span>
+          <span class="ci-t">缓存 · 漫画</span>
+          <span class="ci-v" id="ckComicPreVal">0 B</span>
+        </div>
+        <div class="cache-item" id="ckNovelDl">
+          <span class="ci-dot novel"></span>
+          <span class="ci-t">下载 · 小说</span>
+          <span class="ci-v" id="ckNovelDlVal">0 B</span>
+        </div>
+        <div class="cache-item" id="ckComicDl">
+          <span class="ci-dot comic"></span>
+          <span class="ci-t">下载 · 漫画</span>
+          <span class="ci-v" id="ckComicDlVal">0 B</span>
+        </div>
+      </div>
+      <div class="mine-row" id="mineAbout">
+        <span class="mr-ico">i</span><span class="mr-t">关于沉书</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="mine-foot" id="mineVer">沉书</div>
+</div>
+
+<!-- ═══ 搜索 ═══ -->
+<div id="view-search" class="view">
+  <!-- 返回键 + 输入框 + 搜索键挤在同一行：
+       返回键原来在头部条里占一整格，搜索框自己又占一行，中间空得难受。 -->
+  <div class="searchbox">
+    <button id="btnSearchBack" class="searchback">‹</button>
+    <input id="q" type="search" placeholder="书名 / 作者" autocomplete="off">
+    <button id="btnSearch">搜索</button>
+  </div>
+  <div id="searchHint" class="hint"></div>
+  <div id="searchList" class="results"></div>
+</div>
+
+<!-- ═══ 详情 ═══ -->
+<!-- 详情页：整页自己撑满、中间那段自己滚，操作按钮钉在底部。
+     以前所有内容都在 body 滚动流里，按钮跟着简介往下走，
+     简介短的时候底下空一大块，简介长又得一直往下拖才能点到按钮。 -->
+<div id="view-detail" class="view detail-view">
+  <div id="detailBox" class="detail-scroll"></div>
+  <div id="detailActs" class="detail-acts"></div>
+</div>
+
+<!-- ═══ 目录 ═══ -->
+<div id="view-toc" class="view">
+  <!-- 和漫画目录同一套头：总章数 / 分段下拉 / 正序倒序 -->
+  <div class="toc-head">
+    <div id="tocHint" class="toc-count"></div>
+    <div class="toc-tools">
+      <button id="tocJumpBtn" class="toc-jump">1 - 50</button><select id="tocJump" class="toc-jump-native" aria-hidden="true"></select>
+      <button id="tocOrder" class="toc-order">正序</button>
+      <button id="tocDownload" class="toc-order" style="margin-left:6px">下载</button>
+    </div>
+  </div>
+  <div id="tocList" class="toclist"></div>
+</div>
+
+<!-- ═══ 阅读器 ═══ -->
+<div id="view-read" class="view reader">
+  <!-- 顶栏：左边返回，中间书名+章节名（不再是一片空白），右边下载 -->
+  <div id="readTop" class="read-top">
+    <button id="btnReadBack" class="icon-btn">‹</button>
+    <div class="read-heading">
+      <div id="readTitle" class="read-title"></div>
+      <div id="readSub" class="read-sub"></div>
+    </div>
+    <button id="btnDownloadTop" class="icon-btn" aria-label="下载本章">⬇</button>
+  </div>
+  <!-- 正文区自己滚：顶栏和底栏都在文档流里，靠这层把它们夹住 -->
+  <div class="read-scroll"><div id="readBody" class="read-body"></div></div>
+  <!-- 目录抽屉：从右边滑出，盖住大部分正文但留一条，点右边那条就收起来。
+       以前点「目录」是直接跳走整个页面（读到一半回不来了），现在是就地弹出。 -->
+  <div id="rdTocMask" class="rd-toc-mask"></div>
+  <div id="rdTocTray" class="rd-toc-tray">
+    <div class="rd-toc-head">
+      <div class="rd-toc-name" id="rdTocName">目录</div>
+      <div class="rd-toc-count" id="rdTocCount"></div>
+      <button id="rdTocClose" class="rd-toc-close">✕</button>
+    </div>
+    <!-- 工具行：和阅读页外那个目录页同一套功能 —— 选段跳转 + 正序倒序。
+         几千章的时候，抽屉里光靠手指从头滑到底不现实。 -->
+    <div class="rd-toc-tools">
+      <button id="rdTocJump" class="toc-jump">1 - 50</button>
+      <button id="rdTocOrder" class="toc-order">正序</button>
+    </div>
+    <div id="rdTocList" class="rd-toc-list"></div>
+  </div>
+  <div id="readBar" class="read-bar">
+    <button id="btnPrev">上一章</button>
+    <button id="btnCat">目录</button>
+    <button id="btnNext">下一章</button>
+  </div>
+</div>
+
+<!-- ═══ 历史 ═══ -->
+<div id="view-history" class="view">
+  <div id="historyHint" class="hint"></div>
+  <div id="historyList" class="listview"></div>
+</div>
+
+<!-- ═══ 离线下载 ═══ -->
+<div id="view-downloads" class="view">
+  <!-- 提示行右边挂一个「编辑」：进编辑态后每一行才露出「置顶 / 删除」，
+       平时只显示「阅读」，和书架一个交互逻辑。 -->
+  <div class="dl-bar">
+    <span id="dlHint" class="hint" style="padding:0"></span>
+    <button class="bs-edit" id="dlEdit">编辑</button>
+  </div>
+  <div id="dlList" class="listview"></div>
+</div>
+
+<!-- ═══ 缓存 / 下载详情（四种类型共用这一个页） ═══ -->
+<div id="view-storage" class="view">
+  <div class="dl-bar">
+    <span id="stHint" class="hint" style="padding:0"></span>
+    <button class="bs-edit" id="stClearAll">全部清理</button>
+  </div>
+  <div id="stList" class="listview"></div>
+</div>
+
+<!-- ═══ 追更 ═══ -->
+<div id="view-updates" class="view">
+  <div class="hint">检查书架里的书有没有新章节</div>
+  <div class="upd-bar">
+    <button id="btnCheckAll" class="btn primary">检查全部</button>
+  </div>
+  <div id="updHint" class="hint"></div>
+  <div id="updList" class="listview"></div>
+</div>
+
+<!-- ═══ 账号与设置 ═══ -->
+<div id="view-settings" class="view">
+  <!-- 设置页只留「数据」。
+       账号（头像/昵称）、阅读（字号/行距）、书源、外观 全部拆走了：
+         · 头像昵称 -> 「我的」页的铅笔
+         · 字号行距 -> 阅读器中间点一下的浮层面板
+         · 书源     -> 「我的」页的书源管理
+         · 配色背景 -> 「我的」页
+       这里再放一遍就是同一件事两个入口，只会让人找不着。 -->
+  <div class="set-group">
+    <div class="set-label">数据</div>
+    <div class="set-row" id="rowClearCache">
+      <span>清空目录缓存</span><span class="set-val">›</span>
+    </div>
+    <div class="set-row" id="rowClearAll">
+      <span style="color:#E06C75">清空全部数据</span><span class="set-val">›</span>
+    </div>
+  </div>
+
+  <div class="set-foot">沉书</div>
+</div>
+
+<!-- ═══ 阅读设置面板 ═══ -->
+<div id="panel" class="panel">
+  <div class="panel-inner">
+    <div class="rd-sec">
+      <div class="rd-label">字号</div>
+      <div class="rd-fontrow">
+        <button class="rd-fbtn" id="rdFontMinus">A−</button>
+        <div class="rd-fontval" id="rdFontVal">18</div>
+        <button class="rd-fbtn" id="rdFontPlus">A+</button>
+      </div>
+    </div>
+
+    <div class="rd-sec">
+      <div class="rd-label">行距</div>
+      <div class="rd-fontrow">
+        <button class="rd-fbtn" id="rdLineMinus">－</button>
+        <div class="rd-fontval" id="rdLineVal">1.8</div>
+        <button class="rd-fbtn" id="rdLinePlus">＋</button>
+      </div>
+    </div>
+
+    <div class="rd-sec">
+      <div class="rd-label">翻页</div>
+      <div class="rd-chips" id="rdModeChips">
+        <button class="rd-chip" data-mode="scroll">滚动</button>
+        <button class="rd-chip" data-mode="page">翻页</button>
+      </div>
+    </div>
+
+    <div class="rd-sec">
+      <div class="rd-label">背景</div>
+      <div class="rd-chips" id="rdThemeChips">
+        <button class="rd-chip" data-theme="xk">小可</button>
+        <button class="rd-chip" data-theme="dark">深灰</button>
+        <button class="rd-chip" data-theme="sepia">羊皮纸</button>
+        <button class="rd-chip" data-theme="green">护眼绿</button>
+        <button class="rd-chip" data-theme="light">白昼</button>
+      </div>
+    </div>
+
+    <div class="rd-sec">
+      <div class="rd-label">内容</div>
+      <div class="rd-acts">
+        <button id="btnDownload">下载全本</button>
+        <button id="btnExport">导出 TXT</button>
+        <button id="btnClosePanel">收起</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- loading / toast -->
+<div id="loading" class="loading" style="display:none">
+  <div class="spinner"></div>
+  <div id="loadingText">加载中</div>
+</div>
+<!-- 后台下载进度条：贴在底栏上方，可以边下边看书。
+     ⚠️ 这块是 position:fixed 浮在最上层的，铺满宽度就会压住页面底部
+     那一排按钮（书籍详情页的「开始阅读 / 看目录 / 加入书架」就这么被挡了）。
+     所以做两种形态：
+       · 展开：完整进度 + 停止键
+       · 收起：只剩一个薄薄的胶囊（一个点 + 百分比），几乎不占地方
+     点胶囊展开、点条上的箭头收起，状态记在 localStorage，
+     下次进来还是上次那个样子。 -->
+<div id="dlBar" class="dl-bar-float" style="display:none">
+  <div class="dlb-main" id="dlBarMain">
+    <div class="dlb-track"><div class="dlb-fill" id="dlBarFill"></div></div>
+    <div class="dlb-text" id="dlBarText"></div>
+  </div>
+  <button class="dlb-stop" id="dlBarStop">停</button>
+  <button class="dlb-min" id="dlBarMin" aria-label="收起">⌄</button>
+</div>
+<div id="toast" class="toast"></div>
+
+<!-- ═══ 选段面板（自己画，不用原生 select）═══
+     原生 <select> 的下拉列表样式由系统决定，改不动：白底、铺满整屏、
+     没有空白可点、关不掉。所以自己做一个从底部升起的半透明面板。
+     点遮罩、点返回、点某一项都会关掉它。 -->
+<div id="segSheet" class="seg-sheet">
+  <div id="segMask" class="seg-mask"></div>
+  <div class="seg-panel">
+    <div class="seg-head">
+      <span id="segTitle" class="seg-title">跳到哪一段</span>
+      <button id="segClose" class="seg-close" aria-label="关闭">×</button>
+    </div>
+    <div id="segList" class="seg-list"></div>
+  </div>
+</div>
+
+<!-- ═══ 底部四 tab ═══ -->
+<div id="tabbar">
+  <button class="tab active" data-tab="discover">
+    <span class="tab-ico">◈</span><span class="tab-txt">发现</span>
+  </button>
+  <button class="tab" data-tab="shelf">
+    <span class="tab-ico">▤</span><span class="tab-txt">书架</span>
+  </button>
+  <button class="tab" data-tab="local">
+    <span class="tab-ico">⬇</span><span class="tab-txt">本地</span>
+  </button>
+  <button class="tab" data-tab="mine">
+    <span class="tab-ico">◔</span><span class="tab-txt">我的</span>
+  </button>
+</div>
+
+
+<!-- ═══ 个人中心编辑 ═══
+     从头像右边的铅笔进来。以前这两项在「设置 → 账号」里，
+     要翻两层才够得着，现在单独拎出来。 -->
+<div id="profSheet" class="theme-picker">
+  <div class="tp-mask" id="profMask"></div>
+  <div class="tp-sheet">
+    <div class="tp-head">个人中心</div>
+    <div class="prof-body">
+      <div class="prof-avatar-wrap">
+        <div class="prof-avatar" id="profAvatar">沉</div>
+        <button class="prof-pick" id="profPick">换头像</button>
+      </div>
+      <div class="prof-field">
+        <label class="prof-label" for="profName">昵称</label>
+        <input id="profName" class="prof-input" type="text" maxlength="14" placeholder="给自己起个名字">
+      </div>
+    </div>
+    <div class="prof-acts">
+      <button class="prof-btn prof-btn-ghost" id="profCancel">取消</button>
+      <button class="prof-btn prof-btn-main" id="profSave">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ 关于沉书 ═══
+     毛玻璃弹窗，和底部导航栏同一套 blur。
+     结构按星稀画的来： creators+版本 → 小说/漫画切换 + 站点列表 → 内容声明 → 确定。
+     站点列表不写死在 HTML 里，由 JS 从引擎的真实源表读出来 —— 少一个源就少一行。 -->
+<div id="aboutSheet" class="about-sheet">
+  <div class="ab-mask" id="abMask"></div>
+  <div class="ab-card">
+    <div class="ab-top">
+      <div class="ab-author">创作者 沈小可</div>
+      <div class="ab-ver" id="abVer">沉书 v3.2.0</div>
+    </div>
+
+    <!-- 小说 / 漫画 切换 -->
+    <div class="ab-tabs">
+      <button class="ab-tab active" data-ab="novel">小说</button>
+      <button class="ab-tab" data-ab="comic">漫画</button>
+    </div>
+
+    <!-- 站点列表：JS 填 -->
+    <div class="ab-sites" id="abSites"></div>
+
+    <!-- 离线文件的实际位置：星稀问过「下载的小说存在哪」，直接摆出来 -->
+    <div class="ab-store" id="abStore"></div>
+
+    <div class="ab-note">内容来自第三方站点，仅供个人阅读使用。</div>
+
+    <button class="ab-ok" id="abOk">确定</button>
+  </div>
+</div>
+
+<!-- 配色选择面板 -->
+<!-- 背景图选择：只作用于非阅读页面，阅读/目录保持纯色不干扰 -->
+<div id="bgPicker" class="theme-picker">
+  <div class="tp-mask" id="bgMask"></div>
+  <div class="tp-sheet">
+    <div class="tp-head">背景图</div>
+    <div class="tp-list" id="bgList"></div>
+    <button class="tp-cancel" id="bgCancel">取消</button>
+  </div>
+</div>
+
+<!-- 自定义背景层：铺在内容后面，阅读页会盖住它 -->
+<div id="appBg"></div>
+
+<!-- ═══ 书源管理 ═══ -->
+<div id="srcSheet" class="theme-picker">
+  <div class="tp-mask" id="srcMask"></div>
+  <div class="tp-sheet">
+    <div class="tp-head">书源管理</div>
+    <div class="src-tip">开关控制搜索时用哪些源。停用的源不会参与搜索，已缓存的目录和正文不受影响。</div>
+    <div id="srcList" class="src-list"></div>
+    <div class="src-filebar">
+      <button id="srcOpenDir">书源文件</button>
+      <button id="srcReload">重新读取</button>
+    </div>
+    <button class="tp-cancel" id="srcClose">完成</button>
+  </div>
+</div>
+
+<div id="themePicker" class="theme-picker">
+  <div class="tp-mask" id="tpMask"></div>
+  <div class="tp-sheet">
+    <div class="tp-head">配色</div>
+    <div id="tpList" class="tp-list"></div>
+    <button class="tp-cancel" id="tpCancel">取消</button>
+  </div>
+</div>
+
+<script src="mdec.js"></script>
+<!-- 预置榜单数据：必须排在 engine.js 前面，
+     引擎初始化时就要能读到 window.__RANK_SEED。 -->
+<script src="rank-seed.js"></script>
+<!-- 漫画预置数据：和小说榜单一样，跟 APK 一起装进手机，进 APP 秒出图 -->
+<script src="comic-seed.js"></script>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+
+
+</body>
+</html>

@@ -1,0 +1,29 @@
+# 构建产物
+build/
+*.apk
+*.dex
+*.zip
+
+# 备份文件（历史上产生过两百多个，不纳入版本库）
+*.bak
+*.bak-*
+*.bak2-*
+*.bak3-*
+*.bak4-*
+*.bak5-*
+.backups/
+.backups_app*
+.trashed-*
+
+# 签名密钥：不上传。自己的密钥自己留，
+# 别人拿到就能签出「同一个 App」的假包覆盖安装。
+keystore.jks
+*.jks
+*.keystore
+
+# 系统/编辑器
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.signing

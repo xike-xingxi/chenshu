@@ -1,0 +1,3716 @@
+/* 沉书 —— 移动端样式。不用任何框架，老 WebView 也能跑。 */
+
+* { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+:root {
+  /* 深灰分层（照轻小说文库那套中性灰）+ 淡蓝鲸鱼娘主色 */
+  /* ⚠️ 这里以前写的是 `--bg: var(--bg, #1F1F1F)` —— 自己引用自己。
+     那不是"兜底"，是循环引用：CSS 规定这种声明直接失效，
+     变量变成空值，于是所有 `var(--bg, 某色)` 全走各自写的兜底色，
+     而各处的兜底色并不统一（有的深灰、有的蓝），颜色就飘了。
+     正确写法就是给初值；运行时 JS 的 applyAppTheme 会覆盖这一层。 */
+  --bg: #1F1F1F;
+  --bg2: #2A2A2A;
+  --bg3: #333333;
+  --card: #1E1E1E;
+  --fg: #EDEDED;
+  --dim: #8A8A8A;
+  --accent: #8FC7E8;
+  --accent2: #B9DCF0;
+  --line: #3A3A3A;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+
+  /* ── 设计 token：全站统一的圆角 / 阴影 / 间距节奏 ── */
+  --r-s: 8px;      /* 小件：角标、标签 */
+  --r-m: 12px;     /* 中件：列表行、输入框 */
+  --r-l: 16px;     /* 大件：卡片、面板 */
+  --r-xl: 20px;    /* 特大：底部弹层 */
+  --sh-1: 0 1px 3px rgba(0,0,0,.18);
+  --sh-2: 0 3px 12px rgba(0,0,0,.22);
+  --sh-3: 0 8px 26px rgba(0,0,0,.28);
+  --sp-1: 6px;
+  --sp-2: 10px;
+  --sp-3: 16px;
+  --sp-4: 22px;
+  /* 卡片底色：比页面亮一点点，靠这个把「一栏一栏」连成一片 */
+  /* 气泡/毛玻璃：底色很淡，靠 backdrop-filter 糊住下面
+     —— 参考 iOS 那种「霜化玻璃」，不是把白色压上去 */
+  /* 气泡/毛玻璃：暗色玻璃 + 高饱和背景，字才立得起来。
+     白色蒙太厚会糊成一片灰，反而看不清 —— 这是上一版踩的坑。 */
+  --glass-bg: rgba(20,52,86,.11);
+  --glass-bg-hi: rgba(20,52,86,.18);
+  --glass-line: rgba(255,255,255,.38);   /* 描边整体加重，原来 .20 在背景图上几乎看不见 */
+  /* ⚠️ 毛玻璃在这台机器上是卡顿的头号来源：每个带 backdrop-filter 的元素
+     都要实时对背后做一次模糊，页面上一滚就是几十个元素一起算。
+     原来这里是 blur(22px) saturate(1.9)，现在全关掉，
+     靠玻璃底色本身（半透明深蓝）也够看，视觉差不太多，滑起来顺很多。 */
+  --glass-blur: none;
+  /* 小控件（药丸选项、标签、按钮）专用模糊。
+     只给这些面积小的元素开：一个药丸才 60×30，模糊代价比整块大卡片低一个量级，
+     一屏同时也就十来个，这台机器扛得住。
+     大卡片仍然走 --glass-blur: none，那才是卡顿的真正来源。 */
+  --pill-blur: blur(14px) saturate(1.7);
+  --glass-hl: inset 0 1px 0 rgba(255,255,255,.14);
+  --card-bg: var(--glass-bg);
+  --card-bg-hi: var(--glass-bg-hi);
+  --card-line: var(--glass-line);
+  --barSolid: #67B4F5;
+}
+
+html {
+  /* 唯一的兜底底色：图没解码出来 / 用户没设图时看到的就是它。
+     有背景图时会被 #appBg 盖住。 */
+  background: var(--bg, #1F1F1F);
+}
+html, body {
+  height: 100%;
+  /* body 做成纵向 flex 容器：上面 #topbar / #headBar 是固定高度，
+     下面的 .view 用 flex:1 吃掉剩余空间。这样阅读页/详情页
+     永远精确等于「屏幕 − 占位」，不需要写死 100vh（那会把底部挤出屏幕），
+     也不需要 fixed（那会合成出黑带）。 */
+  display: flex;
+  flex-direction: column;
+  /* 让 body 自己滚：顶栏、内容按文档流排下来，一个滚动容器搞定。
+     以前是「顶栏 fixed + 每个 .view 各自 fixed 滚动」，两层合成层
+     在 WebView 上打架，顶上那条黑带就是这么来的。
+     ⚠️ 别加 -webkit-overflow-scrolling: touch —— 在这台机器上它会让
+     整页滚起来发飘、明显卡顿，去掉后原生惯性反而更顺。 */
+  overflow-y: auto;
+  overflow-x: hidden;
+  /* ⚠️ 这里必须是透明：背景图现在画在 #appBg 那一层（z-index:-1），
+     如果 html/body 带实色底，就会把它整个盖住，屏幕上只剩一块纯色。
+     底色交给 html 兜底（见下一条），body 自己透出去。 */
+  background: transparent;
+  color: var(--fg, #EDEDED);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC",
+               "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+  font-size: 16px;
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+}
+
+/* ───── 顶栏 ───── */
+/* ══════ 顶栏（诊断版：实色验证）══════
+   前几版试过 transparent / none / 同源渐变 / relative，
+   全都被画成 (25,29,37) 的实心黑 —— 说明这块不是"没画"，
+   而是被某个东西**填**了色。先用最不可能出错的实色顶住，
+   如果实色能盖住，就证明是"透明被合成成黑"；
+   如果实色还是黑，那就是整块区域被污染，得改原生层。 */
+#topbar {
+  /* 纯占位：这块屏幕区域是 WebView 合成出错的黑带，
+     不放任何内容（放了也看不见、点不到），只维持纵向高度。
+     ⚠️ 背景必须和 body 一致地「跟着背景图走」，不能写死 var(--bg)：
+     写死就意味着启动那几秒里它是一块实心蓝，等 has-bg 挂上背景图才被盖住，
+     中间那段就是肉眼可见的蓝色横幅。现在没图时透明（露出 body 底色，
+     本来就是同一个颜色，看不出接缝），有图时让图穿上来。 */
+  height: calc(50px + var(--safe-top, 0px));
+  padding-top: var(--safe-top, 0px);
+  flex-shrink: 0;
+  background: transparent;
+  position: relative;
+  z-index: 1;
+}
+
+/* 头部功能条：黑带下沿第一行，横排三块 —— 返回键 / 标题 / 板块页签。
+   和顶栏一样，背景跟页面主题走，所以看着是同一界面的一部分。 */
+#headBar {
+  display: flex; align-items: center;
+  min-height: 44px;
+  padding: 0 10px;
+  /* 头部条透明，露出 body 的渐变或背景图。
+     以前这里是写死的 var(--bg) 实心色 —— 启动时和顶栏一上一下
+     两块实心蓝，就是用户看到的那条蓝横幅。有图后只垫一层很淡的深纱，
+     保证标题看得清，同时不横成一条死色带。 */
+  background: transparent;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 2;
+}
+/* ⚠️ 顶栏这两块现在「什么都不铺」，全靠底下的 #appBg 那张定住不动的图。
+   以前是 body 铺一张、#topbar 和 #headBar 各铺一张、再用 background-position
+   把三段对齐 —— 只要三处算出来的缩放比有一丁点差别，接缝那儿就会露出一块
+   颜色不一样的方片（那两行「漫画」后面的浅色块就是这么来的）。
+   现在整屏只有一张图，在 #appBg 上，用 position: fixed 钉住，
+   顶栏 / 内容区全部透明，看到的是同一张图的同一个位置，不可能错位。 */
+body.has-bg #topbar,
+body.has-bg #headBar {
+  background: transparent;
+}
+
+/* 阅读页：只藏「沉书」那条导航条。
+   ⚠️ #topbar 绝对不能藏 —— 它不是空白，是给硬件合成层黑带留的占位高度。
+   一藏，阅读页自己的顶栏就顶进黑带里，返回键直接看不见也点不到（踩过一次）。 */
+body.in-read #headBar {
+  display: none !important;
+}
+/* 阅读页（小说/漫画）整页压深色。
+   ⚠️ 原来只靠 .view.comic-reader 自己 background:#111，
+   但那是内容区；屏幕最上面那一截（状态栏下面、顶栏之上）露的是 body 的底色，
+   有背景图时会出现一条蓝色的带子，看着像页面没铺满。
+   这里直接把 body 也压成同一个深色，阅读页全程不露底色。 */
+body.in-read {
+  background-color: #111 !important;
+  background-image: none !important;
+}
+/* 阅读页不需要 #topbar 这块死占位：阅读页的顶栏自己会吃 safe-top
+   （见下面 body.in-read .read-top）。两个都吃就会顶上多空 46px，
+   都不吃就会钻黑带。所以这里分工：阅读页把 #topbar 收成 0，
+   整条 .read-top 直接顶到屏幕最上面，由它自己把内容推下来。 */
+body.in-read #topbar {
+  height: 0;
+  min-height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+/* 阅读页顶栏必须自己吃 safe-top，不能指望 #topbar 替它让位。
+   ⚠️ 踩过的坑：上一版这里写 padding-top:0 + height:52px，
+   以为 #topbar 已经占掉了安全区，结果那条栏整体上移了 safe-top，
+   正好钻进黑带里 —— 返回键、书名、章节名全被吞，看着像"顶栏消失"。
+   黑带在物理上就是状态栏那块，只有「把内容往下推 safe-top」才躲得开。 */
+body.in-read .read-top {
+  height: calc(52px + var(--safe-top, 0px));
+  min-height: calc(52px + var(--safe-top, 0px));
+  padding-top: var(--safe-top, 0px);
+}
+
+.nav-back {
+  -webkit-appearance: none; appearance: none;
+  border: 0; background: transparent;
+  color: #fff;
+  font-size: 22px; line-height: 1;
+  width: 34px; height: 34px;
+  border-radius: 17px;
+  flex-shrink: 0;
+  opacity: .92;
+}
+.nav-back:active { background: rgba(255,255,255,.18); }
+.head-title {
+  flex: 1;
+  text-align: left;
+  font-size: 15px; font-weight: 600;
+  color: #fff;
+  letter-spacing: .5px;
+  padding: 0 6px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* 板块页签在右边，横向排开 */
+#sectTabs {
+  display: flex; align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+/* 板块页签：塞进 #headBar 右边，做成紧凑小胶囊 */
+.sect-tab {
+  -webkit-appearance: none; appearance: none;
+  border: 1px solid rgba(255,255,255,.38);
+  background: rgba(255,255,255,.14);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: .5px;
+  padding: 5px 13px;
+  border-radius: 14px;
+  opacity: .78;
+  transition: opacity .18s, background .18s, border-color .18s;
+}
+.sect-tab.active {
+  opacity: 1;
+  background: rgba(255,255,255,.36);
+  border-color: rgba(255,255,255,.82);
+}
+.sect-tab:active { opacity: .85; }
+
+/* 历史 / 下载 / 追更 / 书架页里的同款板块条。
+   和首页那条长得一样，但状态各记各的（见 app.js 的 S.subSect）。 */
+
+.sect-empty {
+  padding: 60px 24px; text-align: center;
+  font-size: 14px; color: var(--dim, #DCF1FF); opacity: .7;
+}
+#title {
+  flex: 1; text-align: center; font-size: 18px; font-weight: 700;
+  letter-spacing: 1.2px;
+  text-shadow: 0 1px 4px rgba(0,0,0,.22);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 0 8px;
+}
+.icon-btn {
+  width: 48px; height: 48px;
+  background: none; border: 0; color: var(--fg, #EDEDED);
+  font-size: 22px; line-height: 1;
+  display: flex; align-items: center; justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.icon-btn:active { opacity: .5; }
+
+/* ───── 视图容器 ───── */
+.view {
+  /* 曾经是 position:fixed + top:52px —— 在 WebView 上和顶栏合成层冲突，
+     顶上那条黑带就是它。现在改成普通文档流：
+     顶栏、内容、底栏按顺序排下来，由 #appScroll 统一滚动。 */
+  position: static;
+  display: none;                                          /* 非当前页不占位 */
+  /* 底栏现在是浮起的胶囊（离底 8px + 自身 58px + 一点余量），
+     内容要按这个高度给到底留位，否则最后一屏会被胶囊压住。 */
+  padding-bottom: calc(78px + var(--safe-bottom, 0px));
+}
+.view.active {
+  display: block;
+  /* body 是 column flex 了，普通页要能自己撑开、跟着内容变高，
+     不能被 flex 算法压成 0 高（flex-shrink:0 就是防这个）。 */
+  flex: 1 0 auto;
+  min-height: 0;
+}
+
+/* ═══════════════════════════════════════
+   漫画板
+   ═══════════════════════════════════════ */
+
+/* ───── 继续看（横向卡片）───── */
+.comic-resume { padding: 4px 0 2px; }
+.comic-resume-list {
+  display: flex; gap: 12px; padding: 4px 16px 8px;
+  overflow-x: auto; -webkit-overflow-scrolling: touch;
+}
+.comic-resume-list::-webkit-scrollbar { display: none; }
+.cr-item {
+  flex: 0 0 auto; width: 132px; cursor: pointer;
+  display: flex; gap: 9px; align-items: center;
+  background: var(--card-bg, var(--bg2, #2A2A2A));
+  border: 1px solid var(--card-line, var(--line, #3A3A3A));
+  border-radius: var(--r-m, 12px);
+  padding: 8px;
+}
+.cr-item:active { opacity: .7; }
+.cr-cover {
+  width: 38px; height: 51px; flex-shrink: 0;
+  border-radius: 6px; overflow: hidden;
+  background: var(--bg3, #333333);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 10px; color: var(--dim, #8A8A8A);
+}
+.cr-cover img { width: 100%; height: 100%; object-fit: cover; }
+.cr-info { flex: 1; min-width: 0; }
+.cr-name {
+  font-size: 13px; margin-bottom: 3px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cr-sub {
+  font-size: 11.5px; color: var(--dim, #8A8A8A);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* ───── 封面网格（首页榜单 / 搜索结果共用）───── */
+.comic-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 16px 12px;
+  padding: 12px 16px 24px;
+}
+/* 空态/提示放进网格里时得跨满整行，否则会被挤成一小格 */
+.comic-grid > .sect-empty { grid-column: 1 / -1; }
+
+/* ───── 漫画筛选区 ─────
+   骨架直接复用小说首页的 .rec-box + .rec-bar + .rec-title + .rec-divider，
+   所以这里只补「漫画特有的那点差异」，不再自己另起一套外框：
+   - 两组选项（地区 / 榜单）在同一个框里上下排，用一根细线分开
+   - 框里那两条选项带要能横滑（语种多，一行放不下）
+   粒子描边和白纱小标签跟着这套走，不用在这里重复声明。 */
+.comic-filter { padding-bottom: 2px; }
+.comic-filter .rec-bar {
+  align-items: stretch;
+}
+/* 两组选项的竖列容器：占住竖线右边剩下的宽度 */
+.cf-col {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* 选项区占住竖线右边剩下的宽度，两组上下排 */
+/* ⚠️ flex-basis 必须是 100%（占满一行），不能是 0：
+   .rec-bar 是 flex-wrap:wrap，两组选项都写 flex:1 1 0 的话
+   它们会并排挤在同一行，第二组被压成一条缝。 */
+.comic-filter .rank-tabs.in-box {
+  min-width: 0;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 7px;
+  padding: 0 0 6px;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  white-space: nowrap;
+  /* 横滑时不留滚动条，也不让内容把框撑宽 */
+  scrollbar-width: none;
+}
+.comic-filter .rank-tabs.in-box::-webkit-scrollbar { display: none; }
+/* 两组之间一根极细分隔线（横的），高度上和竖线错开一点 */
+.comic-filter .rank-tabs.in-box + .rank-tabs.in-box {
+  border-top: 1px solid rgba(255,255,255,.14);
+  padding-top: 7px;
+}
+/* 框里的标签小一号，一行塞得下更多语种；白纱底 */
+.comic-filter .rank-tab {
+  padding: 5px 12px;
+  font-size: 12.5px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: rgba(255,255,255,.13);
+  border: 1px solid rgba(255,255,255,.28);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.14);
+  transition: background .16s, border-color .16s, transform .12s;
+}
+.comic-filter .rank-tab:active { transform: scale(.96); }
+.comic-filter .rank-tab.active {
+  background: rgba(255,255,255,.30);
+  border-color: rgba(255,255,255,.70);
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.34),
+    0 0 10px rgba(255,255,255,.22);
+  font-weight: 700;
+}
+/* 竖排标题「分类」跟着框的高度走，别缩成一个小点 */
+.comic-filter .rec-title {
+  align-self: flex-start;
+  padding-top: 2px;
+}
+
+/* 搜索结果按源分组的小标题 */
+.comic-grp {
+  grid-column: 1 / -1;
+  font-size: 13px;
+  color: var(--dim, #8A8A8A);
+  padding: 14px 2px 2px;
+  letter-spacing: .3px;
+}
+.comic-grp:first-child { padding-top: 4px; }
+.comic-grp::before {
+  content: "";
+  display: inline-block;
+  width: 3px; height: 12px;
+  border-radius: 2px;
+  background: var(--accent, #8FC7E8);
+  margin-right: 7px;
+  vertical-align: -1px;
+}
+
+/* 「加载更多」只在能翻页时出现（榜单没得翻） */
+.comic-more { padding: 0 16px 26px; }
+.comic-more .btn { width: 100%; padding: 12px; font-size: 14px; }
+.comic-card { cursor: pointer; }
+.comic-card:active { opacity: .72; }
+.cc-cover {
+  width: 100%; height: 0; padding-top: 133.33%;   /* 3:4，老 WebView 不吃 aspect-ratio */
+  position: relative;
+  border-radius: 10px; overflow: hidden;
+  background: linear-gradient(150deg, var(--bg3, #333333), var(--bg2, #2A2A2A));
+  box-shadow: 0 5px 16px rgba(0,0,0,.3);
+}
+.cc-cover img {
+  position: absolute; top: 0; left: 0;
+  width: 100%; height: 100%; object-fit: cover;
+}
+/* 兜底封面：没图就显示书名前两字，固定高度居中，别用 padding-top 撑 */
+.cc-cover.cc-fallback {
+  height: 138px; padding-top: 0;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 22px; color: var(--dim, #8A8A8A);
+}
+.cc-name {
+  margin-top: 7px; font-size: 13px; line-height: 1.35;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ───── 话目录 ───── */
+/* 漫画目录：和小说目录 (.toc-item) 长成一样 —— 一张张圆角卡片，
+   有边距、有背景、有按下的缩放反馈。
+   原来这里是「一整块带下划线的列表」，跟小说那边完全不同款，
+   放在同一个 App 里像是两个东西拼出来的。 */
+.ctoc-list { padding: 2px 0 90px; }
+.ctoc-row {
+  display: flex; align-items: center; gap: 11px;
+  padding: 12px 14px;
+  margin: 0 12px 7px;
+  border-radius: 14px;
+  background: rgba(20,52,86,.13);
+  border: 1px solid rgba(255,255,255,.14);
+  font-size: 14.5px;
+  cursor: pointer;
+  transition: background .16s, transform .16s;
+}
+.ctoc-row:active { background: rgba(20,52,86,.46); transform: scale(.985); }
+/* 当前看到的那一话：单独描边高亮，一眼能认出来 */
+.ctoc-row.cur {
+  background: rgba(124,140,255,.16);
+  border-color: rgba(143,199,232,.55);
+}
+.ctoc-n {
+  width: 30px; flex-shrink: 0; text-align: right;
+  font-size: 12px; color: rgba(255,255,255,.55);
+}
+.ctoc-t {
+  flex: 1; min-width: 0; font-size: 14.5px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ctoc-tag {
+  flex-shrink: 0; font-size: 10.5px;
+  color: var(--accent2, #C8F2FF);
+  background: rgba(255,255,255,.09);
+  border: 1px solid rgba(255,255,255,.12);
+  border-radius: 8px; padding: 3px 8px;
+  white-space: nowrap;
+}
+
+/* ───── 漫画阅读器：竖排图片流 ───── */
+/* 顶栏和底栏都在文档流里，中间那层自己滚 —— 和小说阅读器一个套路。 */
+.comic-reader { padding: 0; }
+/* 和小说阅读器同一套坑：必须写 .view.comic-reader 两个类，
+   否则 .view.active{display:block} 会把 flex 布局压掉，图片列撑不开。
+   ⚠️ 这里原来写的是 height:100vh —— 但 body 里上面还压着 #topbar 和
+   #headBar 两块占位，"占位 + 又一整屏" 必然溢出，底部的
+   「上一话/目录/下一话」就被推到屏幕外，只露出一条边。
+   小说那边早就踩过同一个坑（见 .view.active.reader 那段注释），
+   现在两边统一成 flex:1 —— 自动等于「屏幕 − 上方所有占位」。 */
+.view.comic-reader {
+  background: #111;
+  padding-bottom: 0;
+}
+.view.active.comic-reader {
+  display: flex; flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+/* ───── 目录头（小说 / 漫画共用）─────
+   一条总章数 + 一条工具行（分段下拉 + 正序倒序）。
+   几千章的时候，光靠手指从头滑到第 2000 章不现实，
+   所以给分段下拉直接跳；顺序切换是很多人习惯从上往下找最新章节。 */
+.toc-head {
+  flex-shrink: 0;
+  padding: 8px 14px 6px;
+  display: flex; align-items: center; gap: 10px;
+  flex-wrap: nowrap;
+}
+.toc-count {
+  font-size: 13px;
+  color: var(--dim, #8A8A8A);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.toc-tools {
+  display: flex; align-items: center; gap: 8px;
+  flex: 0 0 auto;
+}
+/* 分段下拉：要能一眼看出这是"跳转"，所以做成胶囊而不是原生方框 */
+.toc-jump {
+  -webkit-appearance: none;
+  appearance: none;
+  font-size: 12px;
+  color: var(--fg, #EDEDED);
+  background: rgba(255,255,255,.14);
+  border: 1px solid rgba(255,255,255,.20);
+  border-radius: 14px;
+  padding: 5px 22px 5px 10px;
+  /* 自定义下拉箭头，原生那个在小尺寸下糊成一坨 */
+  background-image:
+    linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: right 10px top 50%, right 6px top 50%;
+  background-size: 4px 4px, 4px 4px;
+  background-repeat: no-repeat;
+}
+/* ⚠️ 不再用原生 select 的下拉列表（就是那个白底铺满整屏、
+   点空白处关不掉的东西）。改成下面 #segSheet 自己画的面板。
+   这个 select 只留一个隐藏的真身负责存值，显示交给按钮。 */
+.toc-jump option { color: #222; background: #fff; }
+/* 原生 select 只留着存值，界面上彻底藏掉 —— 见到它的下拉列表就是那个
+   白底铺满整屏、点空白关不掉的东西。真正点的是旁边的 .toc-jump 按钮。 */
+.toc-jump-native {
+  position: absolute;
+  width: 1px; height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  left: -9999px;
+}
+
+/* ══════════ 选段面板 ══════════
+   从底部升起来的一张玻璃卡片，跟主题走，不铺满整屏 ——
+   上下都留出空白，点空白就是关掉。 */
+.seg-sheet {
+  position: fixed; left: 0; top: 0; right: 0; bottom: 0;
+  z-index: 260;
+  display: none;
+}
+.seg-sheet.open { display: block; }
+.seg-mask {
+  position: absolute; left: 0; top: 0; right: 0; bottom: 0;
+  background: rgba(4,14,26,.46);
+  /* 不加 backdrop-filter：见文件里 --glass-blur 那段说明，WebView 上会发糊发卡 */
+}
+.seg-panel {
+  position: absolute;
+  left: 10px; right: 10px;
+  bottom: calc(10px + var(--safe-bottom, 0px));
+  max-height: 62vh;
+  display: flex; flex-direction: column;
+  border-radius: 20px;
+  background: rgba(16,40,68,.94);
+  border: 1px solid rgba(255,255,255,.16);
+  box-shadow: 0 -6px 30px rgba(0,0,0,.45);
+  overflow: hidden;
+  animation: segUp .18s ease-out;
+}
+@keyframes segUp {
+  from { transform: translateY(18px); opacity: 0; }
+  to   { transform: translateY(0);    opacity: 1; }
+}
+.seg-head {
+  flex: 0 0 auto;
+  display: flex; align-items: center;
+  padding: 13px 16px 10px;
+  border-bottom: 1px solid rgba(255,255,255,.10);
+}
+.seg-title {
+  flex: 1; font-size: 14px; font-weight: 600;
+  color: #fff; letter-spacing: .4px;
+}
+.seg-close {
+  flex: 0 0 auto;
+  width: 28px; height: 28px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255,255,255,.12);
+  color: #fff; font-size: 17px; line-height: 1;
+  display: flex; align-items: center; justify-content: center;
+}
+.seg-close:active { background: rgba(255,255,255,.24); }
+.seg-list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 6px 0 8px;
+}
+.seg-item {
+  display: flex; align-items: center;
+  padding: 12px 18px;
+  font-size: 14.5px;
+  color: #EDEDED;
+  cursor: pointer;
+}
+.seg-item:active { background: rgba(255,255,255,.09); }
+.seg-item.cur { color: #8FC7E8; font-weight: 600; }
+.seg-item .seg-dot {
+  flex: 0 0 auto;
+  width: 6px; height: 6px; border-radius: 50%;
+  background: currentColor; opacity: .5;
+  margin-right: 12px;
+}
+.seg-item.cur .seg-dot { opacity: 1; }
+/* 正序 / 倒序 切换 */
+.toc-order {
+  font-size: 12px;
+  color: var(--fg, #EDEDED);
+  background: rgba(255,255,255,.14);
+  border: 1px solid rgba(255,255,255,.20);
+  border-radius: 14px;
+  padding: 5px 12px;
+  white-space: nowrap;
+}
+.toc-order:active { background: rgba(255,255,255,.26); }
+/* 没背景图时（纯主题色）把控制件压深一点，不然浅底上看不清 */
+body:not(.has-bg) .toc-jump,
+body:not(.has-bg) .toc-order {
+  background: rgba(0,0,0,.14);
+  border-color: rgba(0,0,0,.14);
+}
+
+.c-read-top {
+  flex: 0 0 auto;
+  /* 和 .read-top 一样：内容区铺满全屏，所以自己把状态栏高度垫出来 */
+  height: calc(50px + var(--safe-top, 0px));
+  padding-top: var(--safe-top, 0px);
+  padding-left: 10px; padding-right: 10px;
+  display: flex; align-items: center; gap: 8px;
+  background: rgba(20,20,20,.96);
+  border-bottom: 1px solid rgba(255,255,255,.07);
+}
+.c-read-title {
+  flex: 1; min-width: 0; text-align: center;
+  font-size: 15px; font-weight: 600; color: #EDEDED;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.c-read-scroll {
+  flex: 1 1 auto; min-height: 0;
+  overflow-y: auto; -webkit-overflow-scrolling: touch;
+  background: #111;
+}
+.c-read-body { display: block; }
+.c-page {
+  width: 100%; line-height: 0;
+  position: relative;
+  background: #111;
+}
+.c-page img {
+  display: block;
+  width: 100%; height: auto;
+}
+.c-page-err {
+  display: flex; align-items: center; justify-content: center;
+  min-height: 120px; text-align: center;
+  font-size: 13px; line-height: 1.5; color: #9AA0A6;
+  background: rgba(255,255,255,.03);
+}
+.c-loading {
+  padding: 60px 24px; text-align: center;
+  font-size: 14px; line-height: 1.7; color: #B9C3CC;
+}
+.c-loading.dim { padding-top: 10px; font-size: 12.5px; opacity: .6; }
+.c-read-foot {
+  /* ⚠️ 这块就是读者看到的那条「底部黑色卡片」。
+     它在滚动区里面（图片流的最末尾），原来是 background:#111 + 30px 下内边距，
+     滚到最后一张图时会露出一整条纯黑板子，看着像底栏多长了一层。
+     现在底色跟图片区一致、只留必要的上下空档，它就不显眼了。 */
+  padding: 18px 16px 20px;
+  background: transparent;
+}
+.c-foot-info {
+  text-align: center; font-size: 12.5px;
+  color: #8A8A8A; margin-bottom: 14px;
+}
+.c-foot-btns { display: flex; gap: 12px; }
+.c-foot-btns .btn { flex: 1; padding: 12px; font-size: 14px; }
+/* ══════ 漫画阅读器底栏 ══════
+   和小说阅读器 (.read-bar) 做成同一套外观，但实现方式不同：
+   ⚠️ 小说那边用 ::before + z-index:-1 画胶囊底，我一开始照抄过，
+   在真机上胶囊根本没画出来 —— 只剩一条实心黑（父级的底色）。
+   伪元素 + 负 z-index 在这台 WebView 上不可靠，别赌它。
+   这里改成「胶囊底直接画在父级上」，没有任何层叠取巧：
+   父级 = 透明外壳 + 内缩的白纱圆角块，按钮就浮在它上面。 */
+.c-read-bar {
+  flex: 0 0 auto;
+  /* 外壳留出胶囊的外边距：左右 10px、上下 5px，和小说那条视觉一致 */
+  margin: 0 10px;
+  margin-bottom: calc(5px + var(--safe-bottom, 0px));
+  height: 52px;
+  padding: 0 6px;
+  display: flex; align-items: center;
+  gap: 0;
+  border-radius: 20px;
+  border: 1px solid rgba(255,255,255,.30);
+  /* 白纱 + 模糊：底下是漫画图，黑纱只会更黑，白纱才像玻璃浮在图上 */
+  background: rgba(255,255,255,.075);
+  -webkit-backdrop-filter: blur(20px) saturate(1.7);
+  backdrop-filter: blur(20px) saturate(1.7);
+  box-shadow: 0 6px 22px rgba(0,0,0,.30);
+  position: relative;
+  z-index: 5;
+}
+.c-read-bar button {
+  flex: 1; height: 38px;
+  margin: 0 4px;
+  font-size: 13.5px;
+  color: #fff;
+  background: rgba(255,255,255,.13);
+  border: 1px solid rgba(255,255,255,.22);
+  border-radius: 13px;
+  cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  line-height: 1;
+  text-shadow: 0 1px 3px rgba(0,0,0,.5);
+  transition: background .18s, border-color .18s;
+}
+.c-read-bar button:active { background: rgba(255,255,255,.26); }
+.c-read-bar button:disabled { opacity: .34; }
+.c-read-bar button:first-child { margin-left: 2px; }
+.c-read-bar button:last-child { margin-right: 2px; }
+/* 中间那颗「目录」窄一点，和小说那边一致 */
+.c-read-bar button#btnCCat { flex: 0 0 84px; }
+
+/* 空态 ───── */
+.empty {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  height: 70%; text-align: center; color: var(--dim, #8A8A8A);
+}
+.empty-ico { font-size: 56px; margin-bottom: 16px; opacity: .5; }
+.empty p { margin: 6px 0; font-size: 15px; }
+.empty .dim { font-size: 13px; opacity: .6; }
+
+/* ───── 书架 ───── */
+.shelf {
+  padding: 14px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 16px 12px;
+}
+.book-card { cursor: pointer; position: relative; }
+.book-card:active { opacity: .7; }
+.book-cover {
+  width: 100%;
+  height: 0; padding-top: 133.33%;   /* 3:4 封面，老 WebView 不支持 aspect-ratio */
+  position: relative;
+  border-radius: 10px;
+  background: linear-gradient(150deg, var(--bg3, #333333), var(--bg2, #2A2A2A));
+  overflow: hidden;
+  font-size: 13px; color: var(--dim, #8A8A8A);
+  text-align: center;
+  line-height: 1.4;
+  word-break: break-all;
+  box-shadow: 0 5px 16px rgba(0,0,0,.3);
+}
+.book-cover .cover-inner {
+  position: absolute; top: 0; left: 0; right: 0; bottom: 0;
+  display: flex; align-items: center; justify-content: center;
+  padding: 8px;
+}
+.book-cover img { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; }
+.book-name {
+  margin-top: 7px; font-size: 13px; line-height: 1.35;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.book-meta { font-size: 11px; color: var(--dim, #8A8A8A); margin-top: 3px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 浅蓝底 + 白字，10px 小字基本看不清。深蓝底才有对比。 */
+.book-badge {
+  position: absolute; top: 5px; right: 5px;
+  background: #1B6E9C; color: #fff;
+  font-size: 10px; padding: 2px 6px; border-radius: 9px;
+  font-weight: 700;
+  box-shadow: 0 1px 4px rgba(0,0,0,.22);
+}
+
+/* ───── 搜索 ───── */
+.searchbox {
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 12px;
+  position: sticky; top: 0;
+  /* ⚠️ 原来是实心 var(--bg) + 一条 border-bottom，等于在背景图上盖一块板，
+   所以搜索页怎么都看不见自设背景。改成白纱，图能透上来。 */
+  background: var(--bg, #1F1F1F);
+  z-index: 5;
+}
+body.has-bg .searchbox {
+  background: rgba(12,34,58,.34);
+}
+/* 返回键嵌在搜索行最左边，不再在头部条单独占一格 */
+.searchback {
+  -webkit-appearance: none; appearance: none;
+  border: 0; background: transparent;
+  color: #fff; font-size: 22px; line-height: 1;
+  width: 32px; height: 32px; flex-shrink: 0;
+  border-radius: 16px;
+  opacity: .92;
+}
+.searchback:active { background: rgba(255,255,255,.18); }
+.searchbox input {
+  flex: 1; min-width: 0;
+  height: 42px; padding: 0 14px;
+  border-radius: 22px; border: 1px solid rgba(255,255,255,.34);
+  background: rgba(255,255,255,.18); color: #fff;
+  font-size: 15px; outline: none;
+  -webkit-appearance: none;
+  transition: border-color .2s, background .2s, box-shadow .2s;
+}
+.searchbox input:focus {
+  border-color: var(--accent2, #C8F2FF);
+  background: rgba(255,255,255,.11);
+  box-shadow: 0 0 0 3px rgba(200,242,255,.13);
+}
+/* 漫画搜索页的按钮原来没样式，是个白方块，和小说那边统一 */
+.searchbox button#btnSearch,
+.searchbox button#btnComicSearch {
+  height: 42px; padding: 0 18px;
+  border-radius: 22px;
+  border: 1px solid rgba(255,255,255,.46);
+  background: rgba(255,255,255,.22);
+  color: #fff;
+  font-size: 15px; font-weight: 700;
+  cursor: pointer; flex-shrink: 0;
+  transition: transform .15s, opacity .15s, background .15s;
+  -webkit-backdrop-filter: var(--pill-blur, blur(14px) saturate(1.7));
+  backdrop-filter: var(--pill-blur, blur(14px) saturate(1.7));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.22);
+}
+body:not(.has-bg) .searchbox button#btnSearch,
+body:not(.has-bg) .searchbox button#btnComicSearch {
+  background: linear-gradient(135deg,
+    var(--accent2, #C8F2FF), var(--accent, #8EE0F5));
+  color: #0B2A44;
+  border-color: transparent;
+}
+.searchbox button:active { transform: scale(.96); opacity: .88; }
+
+.hint { padding: 10px 16px; font-size: 13px; color: var(--dim, #8A8A8A); }
+.hint:empty { display: none; }
+
+.results { padding: 0 0 24px; }
+.result-item {
+  display: flex; align-items: center; gap: 13px;
+  padding: 11px 13px;
+  margin: 0 12px 8px;
+  border-radius: 15px;
+  background: rgba(20,52,86,.14);
+  border: 1px solid rgba(255,255,255,.16);
+  cursor: pointer;
+  transition: background .16s, transform .16s;
+  /* 模糊关掉：见 --glass-blur 那里的说明 */
+}
+.result-item:active { background: rgba(255,255,255,.2); transform: scale(.985); }
+.result-info { flex: 1; min-width: 0; }
+.result-name { font-size: 15px; margin-bottom: 4px; }
+.result-sub { font-size: 12px; color: var(--dim, #8A8A8A); }
+.src-tag {
+  font-size: 10.5px; padding: 3px 8px; border-radius: 8px;
+  background: rgba(255,255,255,.09);
+  color: var(--accent2, #C8F2FF);
+  border: 1px solid rgba(255,255,255,.08);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* ───── 详情 ───── */
+#detailBox { padding: 14px 14px 30px; }
+/* 漫画详情复用同一套卡片，容器也得有同样的内边距 */
+#comicDetailBox { padding: 14px 14px 30px; }
+/* 详情页的简介、元信息整体做成一张毛玻璃卡 */
+.d-card {
+  background: var(--glass-bg, rgba(20,52,86,.13));
+  border: 1px solid var(--glass-line, rgba(255,255,255,.20));
+  border-radius: 20px;
+  padding: 15px 16px;
+  margin-bottom: 12px;
+  box-shadow: 0 6px 18px rgba(0,0,0,.12), var(--glass-hl);
+  -webkit-backdrop-filter: var(--glass-blur, blur(22px) saturate(1.9));
+  backdrop-filter: var(--glass-blur, blur(22px) saturate(1.9));
+}
+.d-card:last-child { margin-bottom: 0; }
+.d-head { display: flex; gap: 14px; margin-bottom: 18px; }
+.d-cover {
+  width: 96px; height: 128px; flex-shrink: 0;
+  border-radius: 10px; overflow: hidden;
+  background: linear-gradient(150deg, var(--bg3, #333333), var(--bg2, #2A2A2A));
+  box-shadow: 0 6px 18px rgba(0,0,0,.3);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12px; color: var(--dim, #8A8A8A); text-align: center; padding: 6px;
+}
+.d-cover img { width: 100%; height: 100%; object-fit: cover; }
+.d-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
+.d-name { font-size: 19px; font-weight: 600; margin-bottom: 8px; line-height: 1.3; }
+.d-line { font-size: 13px; color: var(--dim, #8A8A8A); margin-bottom: 5px; }
+/* 简介原来锁死 max-height:180px + overflow-y:auto，
+   等于在页面里又套了一个小滚动条 —— 想看完得先滚这个框，再滚页面，很难受。
+   现在让它自然撑开，跟整个详情页一起滚，一次滚到底。 */
+.d-intro {
+  background: rgba(0,0,0,.16);
+  border-radius: 13px;
+  padding: 12px 13px;
+  font-size: 14px; line-height: 1.7; color: #B9BECF;
+  margin-bottom: 0;
+  white-space: pre-wrap;
+  overflow: visible;
+}
+.d-actions { display: flex; gap: 10px; margin-bottom: 22px; }
+.btn {
+  flex: 1; height: 44px;
+  border-radius: 10px; border: 1px solid var(--line, #3A3A3A);
+  background: var(--bg2, #2A2A2A); color: var(--fg, #EDEDED);
+  font-size: 15px; cursor: pointer;
+}
+/* 有背景图时，次要按钮用白纱底，别在花图上糊一块深灰 */
+body.has-bg .btn {
+  background: rgba(255,255,255,.18);
+  border-color: rgba(255,255,255,.40);
+  color: #fff;
+  -webkit-backdrop-filter: var(--pill-blur, blur(14px) saturate(1.7));
+  backdrop-filter: var(--pill-blur, blur(14px) saturate(1.7));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.20);
+}
+/* 主按钮也走玻璃，但底色更深，保住对比度 */
+body.has-bg .btn.primary {
+  background: rgba(20,86,132,.62);
+  border-color: rgba(255,255,255,.46);
+}
+/* 主按钮：深底浅字。
+   原来浅蓝底(#8FC7E8)配白字，对比度太低，详情页「开始阅读」几乎看不清，
+   换成深青蓝底 + 纯白字，一眼就认得出这是主操作。 */
+.btn.primary {
+  background: #1B6E9C;
+  border-color: #1B6E9C;
+  color: #fff;
+  font-weight: 700;
+  box-shadow: 0 2px 10px rgba(0,0,0,.18);
+}
+.btn:active { opacity: .75; }
+
+/* ───── 目录 ───── */
+/* 底部留够一整个导航栏的高度：最后一章/最后一话要能滚到胶囊上面，
+   否则会被浮起的底栏压住、点不到。 */
+.toclist { padding: 2px 0 90px; }
+.toc-item {
+  padding: 12px 14px;
+  margin: 0 12px 7px;
+  border-radius: 14px;
+  background: rgba(20,52,86,.13);
+  border: 1px solid rgba(255,255,255,.14);
+  font-size: 14.5px; cursor: pointer;
+  display: flex; align-items: center; gap: 11px;
+  transition: background .16s, transform .16s;
+  /* 模糊关掉：见 --glass-blur 那里的说明 */
+}
+.toc-item:active { background: rgba(20,52,86,.46); transform: scale(.985); }
+.toc-item.read { color: var(--dim, #8A8A8A); }
+.toc-item .tnum { font-size: 12px; color: rgba(255,255,255,.55); flex-shrink: 0; min-width: 28px; }
+.toc-item .ttitle { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toc-item.done::after { content: "✓"; color: var(--accent, #8FC7E8); font-size: 13px; }
+
+/* ───── 阅读器 ───── */
+/* 阅读页：整页一屏高，顶栏 + 正文 + 底栏竖排，正文区自己滚。
+   原来顶底栏都是 fixed，在 WebView 上合成出黑横幅；现在全在文档流里。 */
+/* ⚠️ 这里必须写成 .view.reader（两个类），不能只写 .reader。
+   .view.active { display:block } 也是两个类、而且写在前面，
+   只写 .reader 的话 display:flex 会被它压掉，正文区 flex:1 失效、
+   整页只剩一条空白 —— 表现就是"阅读页一片纯色，一个字都没有"。 */
+.view.reader {
+  /* 阅读页底色：优先读者自己选的阅读主题（--read-bg），
+     没选就跟随全局背景（--bg）。 */
+  background: var(--read-bg, var(--bg, #1F1F1F));
+  padding-bottom: 0;
+}
+/* ⚠️ 这里绝对不能写 height:100vh，也不能用 position:fixed。
+   两个坑各踩过一次：
+   - 100vh：body 是文档流容器，上面还压着 #topbar（黑带占位 96px），
+     「占位 + 阅读页再占满一整屏」多出来的部分，把顶上返回键顶出可视区、
+     把底下目录栏挤到屏幕外。
+   - fixed：这台 WebView 上 fixed 会合成出一整块黑带（这文件里好几处
+     注释都记着这个教训）。
+   正解：body 做成 column flex 容器（见 html,body 那条），
+   阅读页吃 flex:1 —— 自动等于「屏幕 − 上方所有占位」，纯文档流，不建新层。 */
+.view.active.reader {
+  display: flex; flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  /* 目录抽屉（.rd-toc-*）是 absolute 定位的子元素，
+     没有这行它们会往上找到 body 去定位，跑到整屏坐标里。 */
+  position: relative;
+}
+.reader .read-scroll {
+  flex: 1;
+  overflow-y: auto;
+  /* 同样不加 -webkit-overflow-scrolling: touch，见 html,body 那条注释 */
+}
+/* ⚠️ 同 #topbar 的坑，而且更严重：fixed + 半透明 + backdrop-filter
+   在这台 WebView 上会合成出一整块近黑色的板（量出来 (25,29,37)）。
+   阅读页顶上那条"去不掉的黑色横幅"就是它，不是背景没去掉。
+   改成不透明实色 = 阅读页自己的底色（--read-bg），既不合成黑块，
+   也和正文区域连成一片，看不出有一条栏。 */
+.read-top {
+  /* 也走文档流（原来 fixed —— 就是它在阅读页顶上合成出黑横幅）。
+     阅读页整页不滚（正文区自己滚），所以它在流里就是吸顶效果。 */
+  position: relative;
+  height: calc(52px + var(--safe-top, 0px)); padding-top: var(--safe-top, 0px);
+  display: flex; align-items: center;
+  background: var(--read-bg, var(--bg, #5AA9F0));
+  border-bottom: 0;
+  z-index: 40;
+  transition: transform .22s ease;
+  flex-shrink: 0;
+}
+.read-top.hidden { transform: translateY(-100%); }
+/* 顶栏中间：书名（小字）+ 章节名（大字）。
+   以前只有一个空 div，屏上就是一条什么都没有的横栏 —— 那就是"顶上那排空着的"。 */
+.read-heading {
+  flex: 1; min-width: 0;
+  display: flex; flex-direction: column;
+  justify-content: center;
+  padding: 0 4px;
+  line-height: 1.25;
+}
+.read-heading .read-title {
+  font-size: 14px; font-weight: 600;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.read-heading .read-sub {
+  font-size: 11px; opacity: .72;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  margin-top: 1px;
+}
+.read-heading .read-sub:empty { display: none; }
+/* .read-title 现在住在 .read-heading 里（见上面那条），
+   这里不能再写 flex:1 / text-align:center，否则会跟新的两行布局打架。 */
+.read-body {
+  padding: 20px 20px 40px;
+  font-size: var(--read-font, 18px);
+  line-height: var(--read-line, 1.9);
+  color: var(--read-fg, var(--fg, #EDEDED));
+  white-space: pre-wrap;
+  word-wrap: break-word;
+  overflow-wrap: break-word;
+}
+.read-body p { margin-bottom: .75em; text-indent: 2em; }
+.read-body .ch-title {
+  font-size: 1.15em; font-weight: 600; margin-bottom: 1.1em;
+  text-indent: 0; color: var(--read-fg, var(--fg, #EDEDED));
+}
+/* 底栏同理：不透明实色，别用 blur（会合成暗块） */
+/* 底栏做成和首页导航栏同款的悬浮胶囊：
+   半透明 + 毛玻璃 + 圆角，浮在正文上面一小截，不再是一条横贯全屏的实色条。
+   ⚠️ backdrop-filter 只给这种小面积用 —— 大面积模糊是滚动卡顿的主因。 */
+.read-bar {
+  position: relative;
+  height: calc(56px + var(--safe-bottom, 0px));
+  padding: 0 10px var(--safe-bottom, 0px);
+  display: flex; align-items: center;
+  gap: 0;                 /* 间距交给按钮的 margin，避免两套值叠加 */
+  background: transparent;
+  border-top: 0;
+  z-index: 40;
+  transition: transform .22s ease;
+}
+/* 胶囊本身由 ::before 画，这样按钮还能正常点击（伪元素盖不住点击）。 */
+.read-bar::before {
+  content: '';
+  position: absolute;
+  left: 10px; right: 10px;
+  top: 5px;
+  bottom: calc(5px + var(--safe-bottom, 0px));
+  border-radius: 20px;
+  /* 比之前更深一档（.42 → .58）：原来压在蓝色正文上几乎看不出边界 */
+  background: rgba(16,42,70,.26);
+  -webkit-backdrop-filter: blur(18px) saturate(1.6);
+  backdrop-filter: blur(18px) saturate(1.6);
+  border: 1px solid rgba(255,255,255,.34);
+  box-shadow: 0 6px 22px rgba(0,0,0,.26);
+  z-index: -1;
+}
+.read-bar.hidden { transform: translateY(100%); }
+.read-bar button {
+  /* 「小框」：每个按钮自己一块半透明底 + 描边，跟列表按钮一个路子。
+     大框（.read-bar::before）托底，小框浮在上面 → 大框套小框。
+     ⚠️ 不要加 margin-bottom：容器已 align-items:center，再叠外边距会把字顶歪。 */
+  flex: 1; height: 42px;
+  margin: 0 4px;
+  color: var(--fg, #EDEDED);
+  font-size: 13.5px; cursor: pointer;
+  border-radius: 13px;
+  border: 1px solid rgba(255,255,255,.26);
+  background: rgba(255,255,255,.15);
+  position: relative; z-index: 1;
+  display: flex; align-items: center; justify-content: center;
+  line-height: 1;
+  transition: background .18s, border-color .18s;
+}
+.read-bar button:disabled { opacity: .34; }
+/* 首尾按钮别顶到胶囊边 */
+.read-bar button:first-child { margin-left: 6px; }
+.read-bar button:last-child { margin-right: 6px; }
+
+/* ══════ 阅读页目录抽屉 ══════
+   从右边滑出一块盖住大部分正文，左边留一条缝隙。
+   点那条缝隙（或按 ✕）就收回去，不会离开当前章节。
+   ⚠️ 不用 position:fixed —— 这台 WebView 上 fixed + 半透明会合成出黑块
+   （文件里好几处注释都记着）。用 absolute，父级 .view.reader 就是定位基准。 */
+.rd-toc-mask {
+  position: absolute;
+  /* 同抽屉：遮罩也不许画进黑带，否则黑带边缘会露出一截半透明灰 */
+  top: calc(52px + var(--safe-top, 0px));
+  right: 0; bottom: 0; left: 0;
+  background: rgba(0,0,0,.16);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .22s ease;
+  z-index: 80;
+}
+.rd-toc-mask.show { opacity: 1; pointer-events: auto; }
+
+.rd-toc-tray {
+  position: absolute;
+  /* ⚠️ 顶上是硬件合成的黑带，CSS 盖不住也点不到。
+     注意别按「50px + safe-top」去留：阅读页的 .read-top 已经把它那截
+     吃掉并顶到了屏幕最上面（高度 52px + safe-top），黑带就压在它里面。
+     所以抽屉直接从 .read-top 的下沿开始 —— 那条正好在黑带下面。 */
+  top: calc(52px + var(--safe-top, 0px));
+  right: 0; bottom: 0;
+  /* 由 78% 收到 66%：原来几乎糊满整屏，左边只露一条缝，看着像换了整页。
+     留三分之一正文在底下，能看出是"浮在书上面"而不是"跳走了"。 */
+  width: 66%;
+  max-width: 280px;
+  display: flex; flex-direction: column;
+  /* ── 透明毛玻璃，和 #tabbar 那条胶囊同一套语言 ──
+     底色用极淡的白（.10/.04）而不是实色，底下的正文能透出来，
+     一眼就看得出是「浮在书上的一层」，而不是把书盖死换了一页。
+     ⚠️ backdrop-filter 的代价：这块面积 66%×整屏高，模糊比 tabbar 大。
+     但抽屉是点开才出现、出现时正文是静止的（不滚），所以模糊只在
+     开合那一瞬间算一次，不会拖慢阅读时的滚动。这一点和 tabbar 不同。
+     ⚠️ 下面那条「阅读时正文别加 backdrop-filter」的老规矩仍然有效，
+     那条说的是 .read-body 那种常驻滚动区，不是这个临时抽屉。 */
+  background: linear-gradient(
+    180deg,
+    rgba(255,255,255,.10),
+    rgba(255,255,255,.045)
+  );
+  -webkit-backdrop-filter: blur(22px) saturate(1.7);
+  backdrop-filter: blur(22px) saturate(1.7);
+  /* 文字颜色显式取阅读前景色（--read-fg）：浅色主题下自动变深，
+     深色主题下自动变浅。不写就会继承到 body 的色，浅色主题上白字看不见。 */
+  color: var(--read-fg, var(--fg, #EDEDED));
+  border-left: 1px solid rgba(0,0,0,.10);
+  box-shadow: -10px 0 30px rgba(0,0,0,.26);
+  transform: translateX(100%);
+  transition: transform .24s ease;
+  z-index: 90;
+}
+.rd-toc-tray.show { transform: translateX(0); }
+/* 毛玻璃之后字会跟底下的正文叠在一起糊掉，所以：
+   1) 所有文字加一层极淡的深色阴影（不是发光，是"从背后压下去"）；
+   2) 章节行保留自己的半透明底，行内永远是实心可读的。 */
+.rd-toc-tray .rd-toc-name,
+.rd-toc-tray .rd-toc-count,
+.rd-toc-tray .rd-toc-item {
+  text-shadow: 0 1px 3px rgba(0,0,0,.55);
+}
+/* 抽屉里的章节行：在毛玻璃上再垫一层，保证每一行都是清楚的 */
+.rd-toc-tray .rd-toc-item {
+  background: rgba(255,255,255,.07);
+  border-color: rgba(255,255,255,.12);
+}
+.rd-toc-tray .rd-toc-item.read {
+  background: rgba(120,190,240,.22);
+  border-color: rgba(143,199,232,.55);
+}
+/* 头部和工具行也各自压一层，别让文字直接压在模糊面上 */
+.rd-toc-tray .rd-toc-head {
+  border-bottom-color: rgba(255,255,255,.14);
+}
+
+/* 漫画阅读器的话目录抽屉：复用小说那套外观，只改「从哪开始」——
+   小说顶栏 52px，漫画顶栏 50px，混用会让抽屉顶上去压住一条。
+   漫画正文是深色的，纱也再压深一点，白字才不会糊。 */
+#view-comic-read .rd-toc-mask {
+  top: calc(50px + var(--safe-top, 0px));
+}
+#view-comic-read .rd-toc-tray {
+  top: calc(50px + var(--safe-top, 0px));
+  /* 漫画这边同样走毛玻璃，只是纱压得更淡一点 ——
+     底下的漫画图本来就深，白纱太重会发灰。 */
+  background: linear-gradient(
+    180deg,
+    rgba(255,255,255,.09),
+    rgba(255,255,255,.04)
+  );
+  -webkit-backdrop-filter: blur(22px) saturate(1.7);
+  backdrop-filter: blur(22px) saturate(1.7);
+  color: #F2F2F2;
+  border-left: 1px solid rgba(255,255,255,.14);
+}
+/* 漫画抽屉的字色：只调前景，不再动 padding / 字号 / 圆角 ——
+   那些统一交给公共的 .rd-toc-item，两边长得一样。 */
+#view-comic-read .rd-toc-item { color: #F0F0F0; }
+#view-comic-read .rd-toc-item.read { color: #CFE9FF; }
+#view-comic-read .rd-toc-name { color: #FFF; }
+#view-comic-read .rd-toc-count { color: rgba(255,255,255,.55); }
+
+.rd-toc-head {
+  display: flex; align-items: center; gap: 8px;
+  padding: 13px 13px 9px;
+  border-bottom: 1px solid rgba(0,0,0,.09);
+  flex-shrink: 0;
+}
+.rd-toc-name {
+  font-size: 15px; font-weight: 700; color: inherit;
+  flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.rd-toc-count { font-size: 11px; opacity: .55; flex-shrink: 0; }
+.rd-toc-close {
+  width: 27px; height: 27px; flex-shrink: 0;
+  border: 0; border-radius: 9px;
+  background: rgba(0,0,0,.10);
+  color: inherit; font-size: 13px; cursor: pointer;
+}
+.rd-toc-close:active { background: rgba(0,0,0,.20); }
+
+/* 抽屉里的工具行：选段 + 正序倒序。
+   抽屉只有 66% 宽（最多 280px），整页那两个胶囊在这里会挤，
+   所以字号和左右留白都收小一号。 */
+.rd-toc-tools {
+  flex-shrink: 0;
+  display: flex; align-items: center; gap: 7px;
+  padding: 2px 11px 8px;
+}
+.rd-toc-tools .toc-jump {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11.5px;
+  padding: 5px 20px 5px 9px;
+  text-align: center;
+}
+.rd-toc-tools .toc-order {
+  flex: 0 0 auto;
+  font-size: 11.5px;
+  padding: 5px 10px;
+}
+/* 漫画阅读器是深底，工具胶囊要跟着压深一点才看得清 */
+#view-comic-read .rd-toc-tools .toc-jump,
+#view-comic-read .rd-toc-tools .toc-order {
+  background: rgba(255,255,255,.10);
+  border-color: rgba(255,255,255,.18);
+  color: #E8E8E8;
+}
+
+.rd-toc-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 7px 9px 18px;
+}
+/* 抽屉里的章节行 —— 小说和漫画共用这一套。
+   原来字号 12.5px、行高 9px，在小屏上挤成一坨、手指也难点中；
+   现在放大到 13.5px、行高 11px，跟「目录页」那张卡片列表一个手感。
+   ⚠️ 两边必须写在一起：之前漫画那边单独覆盖过一次，结果同一个 App 里
+   两个抽屉的密度不一样，看着像两套东西。 */
+.rd-toc-item {
+  display: flex; gap: 10px; align-items: baseline;
+  padding: 11px 11px;
+  margin-bottom: 6px;
+  border-radius: 12px;
+  border: 1px solid rgba(255,255,255,.12);
+  background: rgba(255,255,255,.10);
+  /* 字号再抬一档、字重 500：抽屉只有 66% 宽，小字在毛玻璃上更难认。
+     13.5px/400 时看着是"一列备注"，15px/500 才像"能点的目录项"。 */
+  font-size: 15px;
+  font-weight: 500;
+  color: inherit;
+  cursor: pointer;
+  transition: background .16s, border-color .16s;
+}
+.rd-toc-item:active { background: rgba(255,255,255,.24); }
+/* 当前章：用强调色描边 + 略深底，不整块刷蓝 */
+.rd-toc-item.read {
+  border-color: rgba(88,170,240,.62);
+  background: rgba(88,170,240,.26);
+  font-weight: 700;
+}
+.rd-toc-item .tnum {
+  font-size: 12px; font-weight: 600; opacity: .62; flex-shrink: 0;
+  min-width: 24px;
+  font-variant-numeric: tabular-nums;
+}
+.rd-toc-item.read .tnum { opacity: .85; }
+.rd-toc-item .ttitle {
+  flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* 浅色阅读主题下的抽屉 */
+.reader.theme-sepia .rd-toc-tray { background: #F3E9D2; }
+.reader.theme-sepia .rd-toc-name { color: #3B3226; }
+.reader.theme-sepia .rd-toc-item { background: rgba(0,0,0,.035); border-color: rgba(0,0,0,.10); color: #3B3226; }
+.reader.theme-green .rd-toc-tray { background: #C8DCC0; }
+.reader.theme-green .rd-toc-name { color: #24301F; }
+.reader.theme-green .rd-toc-item { background: rgba(0,0,0,.035); border-color: rgba(0,0,0,.10); color: #24301F; }
+.reader.theme-light .rd-toc-tray { background: #FFFFFF; }
+.reader.theme-light .rd-toc-name { color: #1A1A1A; }
+.reader.theme-light .rd-toc-item { background: rgba(0,0,0,.03); border-color: rgba(0,0,0,.09); color: #1A1A1A; }
+
+/* 阅读主题 */
+.reader.theme-sepia { --read-bg: #F3E9D2; --read-fg: #3B3226; }
+.reader.theme-green { --read-bg: #C8DCC0; --read-fg: #24301F; }
+.reader.theme-light { --read-bg: #FFFFFF; --read-fg: #1A1A1A; }
+/* 浅色阅读主题：同样用实色，别回到半透明（会合成暗块） */
+.reader.theme-sepia .read-top, .reader.theme-sepia .read-bar {
+  background: #F3E9D2; border-color: transparent;
+}
+.reader.theme-green .read-top, .reader.theme-green .read-bar {
+  background: #C8DCC0; border-color: transparent;
+}
+.reader.theme-light .read-top, .reader.theme-light .read-bar {
+  background: #FFFFFF; border-color: transparent;
+}
+.reader.theme-sepia .read-top button, .reader.theme-sepia .read-bar button,
+.reader.theme-green .read-top button, .reader.theme-green .read-bar button,
+.reader.theme-light .read-top button, .reader.theme-light .read-bar button {
+  color: #333;
+}
+
+/* ───── 设置面板 ───── */
+.panel {
+  position: fixed; top: 0; right: 0; bottom: 0; left: 0;
+  background: rgba(0,0,0,.55);
+  display: none; align-items: flex-end;
+  z-index: 100;
+}
+.panel.show { display: flex; }
+
+/* ───── 阅读设置面板（点正文中间呼出） ───── */
+.rd-sec { margin-bottom: 20px; }
+.rd-sec:last-child { margin-bottom: 4px; }
+.rd-label {
+  font-size: 12px; color: #8FA8C4;
+  margin-bottom: 10px; letter-spacing: .5px;
+  font-weight: 600;
+}
+.rd-fontrow {
+  display: flex; align-items: center; gap: 14px;
+}
+.rd-fbtn {
+  flex: 1; height: 46px;
+  border: 1px solid rgba(126,178,230,.42);
+  border-radius: 13px;
+  background: rgba(120,170,220,.16);
+  color: var(--fg, #EDEDED);
+  font-size: 16px; font-weight: 600;
+  transition: transform .14s, background .16s;
+}
+.rd-fbtn:active { transform: scale(.96); background: rgba(120,170,220,.34); border-color: rgba(160,210,255,.75); }
+.rd-fontval {
+  min-width: 56px; text-align: center;
+  font-size: 19px; font-weight: 700;
+  color: var(--fg, #EDEDED);
+}
+.rd-chips { display: flex; gap: 9px; flex-wrap: wrap; }
+.rd-chip {
+  flex: 1; min-width: 68px; height: 42px;
+  border: 1px solid rgba(126,178,230,.42);
+  border-radius: 12px;
+  background: rgba(120,170,220,.16);
+  color: var(--fg, #EDEDED);
+  font-size: 14px;
+  transition: transform .14s, background .16s, border-color .16s;
+}
+.rd-chip:active { transform: scale(.96); }
+/* 选中态用蓝底，跟全 App 的选中色统一 */
+.rd-chip.on {
+  background: rgba(74,168,246,.86);
+  border-color: rgba(180,225,255,.92);
+  font-weight: 700;
+  color: #fff;
+}
+.rd-acts { display: flex; gap: 9px; }
+.rd-acts button {
+  flex: 1; height: 46px;
+  border: 1px solid rgba(126,178,230,.42);
+  border-radius: 13px;
+  background: rgba(120,170,220,.16);
+  color: var(--fg, #EDEDED);
+  font-size: 13.5px;
+  transition: transform .14s, background .16s;
+}
+.rd-acts button:active { transform: scale(.97); background: rgba(120,170,220,.34); border-color: rgba(160,210,255,.75); }
+.panel-inner {
+  width: 100%;
+  /* ⚠️ 不能用 var(--bg2)：小可主题下那是 #67B4F5 的亮天蓝，
+     而下面所有控件都是 rgba(255,255,255,.07) 的白淡底 + 白淡边，
+     白压亮蓝等于没有对比，看着一片糊。固定成深底，和书源面板保持一致。 */
+  background: linear-gradient(180deg, #223247 0%, #1A2636 100%);
+  border-radius: 22px 22px 0 0;
+  border-top: 1px solid rgba(255,255,255,.18);
+  padding: 10px 20px calc(24px + var(--safe-bottom, 0px));
+  max-height: 80vh; overflow-y: auto;
+  box-shadow: 0 -8px 40px rgba(0,0,0,.4);
+}
+/* 顶部拖拽条，一眼看出这是能拉下来的弹层 */
+.panel-inner::before {
+  content: '';
+  display: block;
+  width: 38px; height: 4px;
+  margin: 2px auto 16px;
+  border-radius: 2px;
+  background: rgba(255,255,255,.22);
+}
+.panel-inner h3 {
+  font-size: 16px; margin-bottom: 20px; font-weight: 600;
+  text-align: center; letter-spacing: .4px;
+}
+.panel-inner label {
+  display: flex; align-items: center; gap: 12px;
+  font-size: 14px; color: var(--dim, #8A8A8A);
+  margin-bottom: 18px;
+}
+.panel-inner input[type=range] {
+  flex: 1; accent-color: var(--accent2, #C8F2FF);
+}
+.panel-inner select {
+  flex: 1; height: 40px; padding: 0 12px;
+  background: rgba(255,255,255,.08); color: var(--fg, #EDEDED);
+  border: 1px solid rgba(255,255,255,.12); border-radius: 10px;
+  font-size: 14px;
+}
+.panel-row { display: flex; gap: 10px; margin-top: 14px; }
+.panel-row button {
+  flex: 1; height: 46px; border-radius: 12px;
+  border: 1px solid rgba(255,255,255,.1);
+  background: rgba(255,255,255,.07);
+  color: var(--fg, #EDEDED); font-size: 14px; cursor: pointer;
+  transition: transform .15s, opacity .15s;
+}
+.panel-row button.wide {
+  background: linear-gradient(135deg,
+    var(--accent2, #C8F2FF), var(--accent, #8EE0F5));
+  border-color: transparent;
+  color: #0B2A44; font-weight: 700;
+  box-shadow: 0 4px 14px rgba(0,0,0,.2);
+}
+.panel-row button:active { transform: scale(.97); opacity: .88; }
+
+/* ───── loading / toast ───── */
+.loading {
+  position: fixed; top: 0; right: 0; bottom: 0; left: 0;
+  background: rgba(10,11,16,.75);
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  z-index: 200; gap: 16px;
+}
+.spinner {
+  width: 38px; height: 38px;
+  border: 3px solid rgba(255,255,255,.15);
+  border-top-color: var(--accent, #8FC7E8);
+  border-radius: 50%;
+  animation: spin .8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+#loadingText { font-size: 14px; color: var(--dim, #8A8A8A); }
+
+.toast {
+  position: fixed;
+  bottom: calc(80px + var(--safe-bottom, 0px));
+  left: 50%; transform: translateX(-50%) translateY(20px);
+  background: rgba(40,44,58,.96);
+  color: #fff; font-size: 14px;
+  padding: 11px 20px; border-radius: 22px;
+  max-width: 80vw; text-align: center;
+  opacity: 0; pointer-events: none;
+  transition: opacity .2s, transform .2s;
+  z-index: 300;
+  box-shadow: 0 6px 24px rgba(0,0,0,.4);
+}
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* 滚动条（桌面/新版 WebView） */
+::-webkit-scrollbar { width: 4px; height: 4px; }
+::-webkit-scrollbar-thumb { background: var(--line, #3A3A3A); border-radius: 2px; }
+
+/* ═══════════════════════════════════════
+   侧边栏
+   ═══════════════════════════════════════ */
+.drawer-mask {
+  position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(0,0,0,.5);
+  opacity: 0; pointer-events: none;
+  transition: opacity .22s;
+  z-index: 150;
+}
+.drawer-mask.show { opacity: 1; pointer-events: auto; }
+
+.drawer {
+  position: fixed; top: 0; bottom: 0; left: 0;
+  width: 78%; max-width: 300px;
+  background: var(--bg2, #191C27);
+  z-index: 160;
+  transform: translateX(-102%);
+  transition: transform .24s cubic-bezier(.4,0,.2,1);
+  display: flex; flex-direction: column;
+  padding-top: calc(24px + env(safe-area-inset-top, 0px));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  overflow-y: auto;
+  box-shadow: 4px 0 24px rgba(0,0,0,.4);
+}
+.drawer.show { transform: translateX(0); }
+
+.drawer-head {
+  display: flex; align-items: center; gap: 13px;
+  padding: 8px 20px 22px;
+}
+.avatar {
+  width: 54px; height: 54px; border-radius: 50%;
+  background: linear-gradient(140deg, var(--accent, #8FC7E8), var(--accent2, #B9DCF0));
+  display: flex; align-items: center; justify-content: center;
+  font-size: 22px; font-weight: 600; color: #fff;
+  flex-shrink: 0; overflow: hidden;
+  border: 2px solid rgba(255,255,255,.12);
+}
+.avatar img { width: 100%; height: 100%; object-fit: cover; }
+.drawer-user { flex: 1; min-width: 0; }
+.drawer-name { font-size: 16px; font-weight: 600; margin-bottom: 4px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drawer-sub { font-size: 12px; color: var(--dim, #8A8A8A);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.drawer-nav { padding: 0 10px; }
+.drawer-item {
+  display: flex; align-items: center; gap: 13px;
+  padding: 13px 12px; border-radius: 10px;
+  font-size: 15px; color: var(--fg, #EDEDED);
+  cursor: pointer;
+}
+.drawer-item:active { background: var(--bg3, rgba(255,255,255,.06)); }
+.drawer-item.active { background: rgba(124,140,255,.14); color: var(--accent, #8FC7E8); }
+.di-ico { width: 22px; text-align: center; font-size: 16px; opacity: .85; }
+.di-badge {
+  margin-left: auto; font-size: 11px; color: var(--dim, #8A8A8A);
+  background: var(--bg3, rgba(255,255,255,.07));
+  padding: 2px 8px; border-radius: 9px;
+  min-width: 20px; text-align: center;
+}
+.di-badge:empty { display: none; }
+.drawer-item.active .di-badge { background: rgba(124,140,255,.25); color: #A8B4FF; }
+
+.drawer-sep { height: 1px; background: var(--bg3, rgba(255,255,255,.07)); margin: 12px 22px; }
+.drawer-foot { margin-top: auto; padding: 20px; font-size: 11px; color: var(--dim, #5C6177); }
+
+/* ═══════════════════════════════════════
+   主页区块
+   ═══════════════════════════════════════ */
+.sec-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 18px 16px 12px;
+}
+.sec-title { font-size: 16px; font-weight: 600; }
+.sec-more { font-size: 13px; color: var(--accent, #8FC7E8); cursor: pointer; padding: 4px 2px; }
+.sec-more:active { opacity: .6; }
+
+.home-empty {
+  text-align: center; padding: 26px 20px;
+  color: var(--dim, #8A8A8A); font-size: 14px;
+}
+.home-empty .dim { font-size: 12.5px; opacity: .7; margin-top: 6px; }
+
+/* #shelfSection / #shelfList 已随主页书架区一起移除，这里不再需要。 */
+
+/* 排行榜 tabs */
+/* ═══ 推荐区大框 ═══
+   一个框同时装住「选项条 + 书封网格」，用外描边渐变（上浅下深）
+   把整块切出来。要点是让选项条看着压在内容上面一层，而不是另起一段。 */
+.rec-box {
+  margin: 0 14px 14px;
+  padding: 0 0 6px;
+  border-radius: 20px;
+  /* 外描边渐变：上沿亮、下沿暗，像一层覆上去的玻璃边。
+     两层背景：第一层是框内填充（padding-box），第二层只画在 1px 边框上
+     （border-box）。这样渐变就只出现在边上，不会糊满整块。
+     ⚠️ 只能用 background-image，不能用 background 简写
+     —— 简写会把 background-image 清掉，渐变直接消失。 */
+  border: 1px solid transparent;
+  background-image:
+    linear-gradient(rgba(14,38,64,.30), rgba(14,38,64,.30)),
+    linear-gradient(170deg,
+      rgba(255,255,255,.62) 0%,
+      rgba(255,255,255,.16) 34%,
+      rgba(255,255,255,.08) 66%,
+      rgba(255,255,255,.36) 100%);
+  background-origin: padding-box, border-box;
+  background-clip: padding-box, border-box;
+  overflow: hidden;
+}
+/* 没设背景图时底色换成淡白，但外描边渐变一路保留 —— 那是这个框的骨架，
+   不能因为主题不同就消失。
+   （这里原来叠了三条同选择器规则，前两条是试错残留、被最后一条完全覆盖，
+     已删。只剩下面这一条真正生效的。） */
+body:not(.has-bg) .rec-box {
+  background-image:
+    linear-gradient(rgba(255,255,255,.05), rgba(255,255,255,.05)),
+    linear-gradient(180deg, rgba(255,255,255,.40) 0%, rgba(255,255,255,.06) 38%, rgba(255,255,255,.16) 100%);
+}
+
+/* 选项条：左标题（竖排）+ 竖线 + 右边两排选项 */
+.rec-bar {
+  display: flex; align-items: stretch;
+  padding: 12px 12px 6px;
+}
+.rec-title {
+  /* 竖排：一个字一行，占住左边一条 */
+  writing-mode: vertical-rl;
+  -webkit-writing-mode: vertical-rl;
+  text-orientation: upright;
+  -webkit-text-orientation: upright;
+  letter-spacing: 3px;
+  font-size: 14px; font-weight: 700;
+  color: #fff;
+  flex-shrink: 0;
+  padding: 2px 8px 2px 2px;
+  line-height: 1;
+}
+/* 标题和选项之间的竖线 */
+.rec-divider {
+  width: 1px;
+  background: linear-gradient(180deg,
+    rgba(255,255,255,0) 0%,
+    rgba(255,255,255,.46) 22%,
+    rgba(255,255,255,.46) 78%,
+    rgba(255,255,255,0) 100%);
+  margin: 2px 10px 2px 0;
+  flex-shrink: 0;
+}
+/* 换一批：钉在右下角 */
+/* 「换一批」：纯文字、无框，跟最早的样子一致。
+   margin-left:auto 把它推到 flex 换行后的那一排最右边，
+   所以它照样在自己那排里，不单独占一行。 */
+.rank-refresh {
+  margin-left: auto;
+  align-self: center;
+  padding: 4px 2px 4px 10px;
+  font-size: 13px;
+  color: #fff;
+  opacity: .88;
+  cursor: pointer;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.rank-refresh:active { opacity: .55; }
+body:not(.has-bg) .rank-refresh { color: var(--accent, #8FC7E8); }
+
+.rank-tabs {
+  display: flex; flex-wrap: wrap; gap: 8px;
+  padding: 0 0 10px;
+}
+/* 大框里的选项占满竖线右侧 */
+.rec-bar .rank-tabs {
+  flex: 1; min-width: 0;
+  padding: 0;
+  align-content: flex-start;
+}
+/* 卡里的按钮：白纱，比直接铺在背景图上清楚得多 */
+.rank-tabs.in-box .rank-tab {
+  background: rgba(255,255,255,.14);
+  border-color: rgba(255,255,255,.34);
+  color: #fff;
+  opacity: .9;
+  /* 小药丸也走玻璃：模糊 + 顶部一道高光，跟底栏那个胶囊一个质感 */
+  -webkit-backdrop-filter: var(--pill-blur, blur(14px) saturate(1.7));
+  backdrop-filter: var(--pill-blur, blur(14px) saturate(1.7));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.20);
+}
+/* 选中的选项给蓝底：白纱在背景图上容易跟没选中分不清，
+   换成一抹蓝，一眼就知道当前是哪个榜。 */
+.rank-tabs.in-box .rank-tab.active {
+  background: rgba(74,168,246,.86);
+  border-color: rgba(180,225,255,.92);
+  color: #fff;
+  opacity: 1;
+  font-weight: 700;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.42),
+              0 3px 12px rgba(38,120,200,.42);
+}
+body:not(.has-bg) .rank-tabs.in-box .rank-tab {
+  background: var(--bg2, #2A2A2A);
+  border-color: var(--line, #3A3A3A);
+  color: var(--fg, #EDEDED);
+}
+body:not(.has-bg) .rank-tabs.in-box .rank-tab.active {
+  background: var(--accent, #8FC7E8);
+  border-color: var(--accent, #8FC7E8);
+  color: #0B2A44;
+}
+
+.rank-tab {
+  flex-shrink: 0;
+  padding: 6px 13px; border-radius: 15px;
+  border: 1px solid var(--line, rgba(255,255,255,.1));
+  background: transparent; color: var(--dim, #8A8A8A);
+  font-size: 13px; cursor: pointer;
+}
+.rank-tab.active {
+  background: rgba(124,140,255,.16);
+  border-color: rgba(124,140,255,.5);
+  color: #A8B4FF;
+}
+
+/* 排行榜列表 */
+/* 推荐：三列封面网格，书就是要有书的样子 */
+.rank-list {
+  padding: 4px 14px 30px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px 11px;
+}
+.rank-item {
+  cursor: pointer;
+  position: relative;
+  /* 同一行里每个格子必须一样高：名字有长有短，
+     不锁高度的话第 2 行会被上面的长名字顶下去。 */
+  display: flex;
+  flex-direction: column;
+  /* ⚠️ 这行不能删。grid 的 1fr 实际是 minmax(auto, 1fr)，
+     最小值取内容的 min-content 宽度。而 .rank-meta 是 nowrap，
+     它的 min-content 就是那整行「作者·分类」不折行的长度 ——
+     作者名一长（如「埋不尽な孙の手·轻小说」），那一列就被撑宽，
+     表现为中间那本比左右两本大一圈。min-width:0 把这条下限切掉，
+     三列才真正等宽。 */
+  min-width: 0;
+}
+.rank-item:active { opacity: .68; }
+
+/* 名次角标压在封面左上 */
+.rank-no {
+  position: absolute; left: 0; top: 0;
+  min-width: 21px; height: 21px;
+  padding: 0 5px;
+  border-radius: 0 0 8px 0;
+  background: rgba(8,16,24,.82);
+  color: var(--dim, #7FA3BF);
+  font-size: 11px; font-weight: 700;
+  line-height: 21px; text-align: center;
+  z-index: 2;
+  /* 模糊关掉：同上 */
+}
+.rank-no.top {
+  color: #08121A;
+  background: linear-gradient(135deg,
+    var(--accent2, #B8ECF7), var(--accent, #7FD6E8));
+}
+
+/* 封面高度以前靠 aspect-ratio（要 Chrome 88+），你机器上渲染出来不齐。
+   现在统一用「高度 0 + padding-bottom 撑比例」，所有 WebView 版本都一样。
+   flex: 0 0 auto 是必须的 —— 父级改成 flex column 以后，
+   不写这句它会被 flex 算法压缩，三列高度就又不一样了。 */
+.rank-cover {
+  width: 100%;
+  height: 0;
+  padding-bottom: 137%;      /* 3 : 4.1 ≈ 136.7% */
+  min-width: 0;              /* 同 .rank-item：别让内容撑宽这一格 */
+  max-width: 100%;
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--bg3, #1F3A52);
+  box-shadow: 0 5px 14px rgba(0,0,0,.36);
+  position: relative;
+  flex: 0 0 auto;
+}
+/* 四边定位 + 宽高都占满，object-fit 才有东西可裁。
+   ⚠️ 原来写的是 width:auto; height:auto —— 那是错的：
+   图会保持原始像素尺寸（实测 592px 高），靠父级 overflow:hidden 硬剪，
+   object-fit 等于没生效，不同比例的图看着就"大小不一"。
+   注意不能用 width:100%;height:100%：父级 height 是 0（靠 padding 撑），
+   百分比高度会解析成 0。四边定位正好绕开这个坑。 */
+.rank-cover img {
+  position: absolute; top: 0; right: 0; bottom: 0; left: 0;
+  width: 100%; height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* 没封面时书名直接写进这个盒子。盒子高度是 0（靠 padding 撑），
+   文字要用绝对定位的容器来居中，否则会缩在顶端一条。 */
+.rank-cover .rc-ph {
+  position: absolute; top: 0; right: 0; bottom: 0; left: 0;
+  display: flex; align-items: center; justify-content: center;
+  padding: 6px;
+  font-size: 10px; line-height: 1.3;
+  color: var(--dim, #7FA3BF); text-align: center;
+}
+.rank-info { padding: 7px 1px 0; }
+.rank-name {
+  font-size: 12.5px; line-height: 1.32;
+  color: var(--fg, #E4F1FA);
+  overflow: hidden; text-overflow: ellipsis;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  min-height: 33px;
+}
+.rank-meta {
+  font-size: 11px; color: var(--dim, #7FA3BF);
+  margin-top: 4px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* .rank-last 已移除：之前 CSS 把它 display:none 藏了，但 JS 还在建这个节点，
+   等于白建。现在 JS 那边也不再建了，两边一起清掉。 */
+
+/* ═══════════════════════════════════════
+   通用列表（历史 / 下载 / 追更）
+   ═══════════════════════════════════════ */
+.listview { padding: 6px 12px 30px; }
+
+/* 每本书一个独立框（原来是一整条无缝列表，靠 border-bottom 分隔）。
+   参考章节列表那种卡片式：圆角 + 边框 + 毛玻璃，书和书之间看得出边界。
+   backdrop-filter 只给小面积用（大面积的模糊是滚动卡顿的主因），
+   一张卡片就这么大，没问题。 */
+.list-row {
+  display: flex; gap: 13px; align-items: center;
+  padding: 13px 14px;
+  margin-bottom: 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(150,205,255,.22);
+  background: rgba(12,40,64,.13);
+  -webkit-backdrop-filter: blur(14px) saturate(1.5);
+  backdrop-filter: blur(14px) saturate(1.5);
+  cursor: pointer;
+  transition: background .16s, border-color .16s;
+}
+.list-row:last-child { margin-bottom: 0; }
+/* 有背景图时把卡片底色再压深一点，白字更站得住。 */
+body.has-bg .list-row {
+  background: rgba(8,26,44,.48);
+  border-color: rgba(150,205,255,.26);
+}
+body.has-bg .list-row:active { background: rgba(8,26,44,.66); }
+.list-row:active { background: rgba(28,64,96,.52); border-color: rgba(170,215,255,.42); }
+.list-cover {
+  width: 46px; height: 61px; flex-shrink: 0;
+  border-radius: 7px; overflow: hidden; background: var(--bg3, #333333);
+  box-shadow: 0 3px 9px rgba(0,0,0,.25);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 9px; color: var(--dim, #5C6177); text-align: center; padding: 3px; line-height: 1.2;
+  /* 置顶徽标要相对它定位（.dl-pin 是 absolute） */
+  position: relative;
+}
+.list-cover img { width: 100%; height: 100%; object-fit: cover; }
+.list-info { flex: 1; min-width: 0; }
+.list-name { font-size: 14.5px; margin-bottom: 4px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list-sub { font-size: 12px; color: var(--dim, #8A8A8A);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 按钮也走毛玻璃，跟卡片同一种质感，压在背景图上才看得清。 */
+.list-act {
+  flex-shrink: 0; font-size: 12.5px; color: #D8F0FF;
+  margin-left: 8px;
+  padding: 7px 13px; border-radius: 10px;
+  border: 1px solid rgba(150,200,255,.45);
+  background: rgba(30,78,120,.21);
+  -webkit-backdrop-filter: blur(10px) saturate(1.4);
+  backdrop-filter: blur(10px) saturate(1.4);
+  cursor: pointer;
+}
+.list-act:active { background: rgba(46,110,166,.72); border-color: rgba(180,225,255,.8); }
+.list-act.danger {
+  color: #FFC3C9;
+  border-color: rgba(255,140,150,.48);
+  background: rgba(128,40,52,.46);
+}
+.list-act.danger:active { background: rgba(168,54,68,.68); border-color: rgba(255,170,178,.8); }
+
+/* 追更 */
+.upd-bar { padding: 4px 16px 12px; }
+.upd-bar .btn { width: 100%; }
+/* 跟详情页「开始阅读」一个毛病：浅蓝底配白字几乎看不见。
+   换成深蓝底，白字才立得起来。 */
+.upd-new { font-size: 11px; color: #fff; background: #1B6E9C;
+  padding: 2px 7px; border-radius: 8px; margin-left: 6px;
+  font-weight: 700; box-shadow: 0 1px 4px rgba(0,0,0,.20); }
+
+/* ═══════════════════════════════════════
+   设置页
+   ═══════════════════════════════════════ */
+.set-group { margin-bottom: 22px; }
+.set-label {
+  font-size: 12px; color: var(--dim, #5C6177); padding: 14px 18px 8px;
+  text-transform: uppercase; letter-spacing: .5px;
+}
+.set-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 14px; padding: 14px 18px;
+  border-bottom: 1px solid var(--line, rgba(255,255,255,.07));
+  font-size: 15px; cursor: pointer;
+}
+.set-row:active { background: var(--bg2, rgba(255,255,255,.03)); }
+.set-val { font-size: 13.5px; color: var(--dim, #8A8A8A); }
+.set-val.ok { color: #7BC77B; }
+.set-row input[type=range] { flex: 1; max-width: 55%; accent-color: var(--accent, #8FC7E8); }
+.set-row select {
+  height: 34px; padding: 0 10px;
+  background: var(--bg3, #333333); color: var(--fg, #EDEDED);
+  border: 1px solid var(--line, rgba(255,255,255,.1)); border-radius: 8px;
+  font-size: 14px;
+}
+.set-foot { text-align: center; font-size: 12px; color: var(--dim, #5C6177); padding: 20px 0 40px; }
+
+/* ───── 首页快捷搜索 ───── */
+/* 搜索区大框：上面搜索框，下面一行「最近搜索 · 词 · 词 … 清空」 */
+.search-card {
+  margin: 10px 14px 8px;
+  padding: 10px 12px 8px;
+  border-radius: 18px;
+  border: 1px solid rgba(255,255,255,.30);
+  background: rgba(18,44,72,.28);
+}
+body:not(.has-bg) .search-card {
+  background: rgba(255,255,255,.06);
+  border-color: var(--line, rgba(255,255,255,.14));
+}
+.quick-search {
+  padding: 14px 16px 6px;
+}
+.qs-inner {
+  display: flex; align-items: center; gap: 9px;
+  height: 42px; padding: 0 14px;
+  border-radius: 21px;
+  /* 玻璃：半透明白底 + 模糊，跟底栏胶囊一个质感 */
+  background: rgba(255,255,255,.16);
+  border: 1px solid rgba(255,255,255,.34);
+  -webkit-backdrop-filter: var(--pill-blur, blur(14px) saturate(1.7));
+  backdrop-filter: var(--pill-blur, blur(14px) saturate(1.7));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.18);
+}
+/* 没设背景图的主题色页面上，白纱会偏灰，稍微调亮一点保住对比 */
+body:not(.has-bg) .qs-inner {
+  background: var(--bg2, #2A2A2A);
+  border-color: var(--line, #3A3A3A);
+}
+.qs-inner:focus-within {
+  border-color: var(--accent, #8FC7E8);
+}
+.qs-ico {
+  font-size: 13px; opacity: .55; flex-shrink: 0;
+}
+#qsInput {
+  flex: 1; min-width: 0;
+  height: 100%; border: none; outline: none;
+  background: transparent;
+  color: var(--fg, #EDEDED);
+  font-size: 14.5px;
+  font-family: inherit;
+  -webkit-appearance: none;
+}
+/* 漫画首页的快捷搜索框走同一套外观（原来吃的是系统默认白框，很突兀）。
+   注意别把 #cq 也算进来：#cq 在 .searchbox 里，那边已有自己的输入框样式，
+   而且 ID 特异性更高，加进来会把那边覆盖成透明无边框。 */
+#cqsInput {
+  flex: 1; min-width: 0;
+  height: 100%; border: none; outline: none;
+  background: transparent;
+  color: var(--fg, #EDEDED);
+  font-size: 14.5px;
+  font-family: inherit;
+  -webkit-appearance: none;
+}
+#qsInput::placeholder,
+#cqsInput::placeholder { color: var(--dim, #8A8A8A); opacity: .8; }
+/* 去掉 type=search 自带的叉（我们自己做） */
+#qsInput::-webkit-search-cancel-button,
+#cqsInput::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+
+.qs-clear {
+  flex-shrink: 0;
+  width: 20px; height: 20px; line-height: 1;
+  border-radius: 50%; border: none;
+  background: var(--bg3, #333333);
+  color: var(--dim, #8A8A8A);
+  font-size: 11px; padding: 0;
+  cursor: pointer;
+}
+.qs-clear:active { opacity: .6; }
+
+/* ───── 最近搜索 ───── */
+/* 最近搜索：一行走完 —— 标题、标签、清空全横排，标签自然后接，
+   不再另起一排占掉一行高度。 */
+.qs-history {
+  margin-top: 10px;
+  display: flex; align-items: center; gap: 8px;
+  overflow: hidden;
+}
+.qs-h-title {
+  font-size: 12px;
+  color: rgba(255,255,255,.72);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+body:not(.has-bg) .qs-h-title { color: var(--dim, #8A8A8A); }
+.qs-h-inline {
+  display: flex; align-items: center; gap: 7px;
+  flex: 1; min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  padding-bottom: 2px;
+}
+.qs-h-inline::-webkit-scrollbar { display: none; }
+.qs-h-inline .qs-tag {
+  flex-shrink: 0;
+  padding: 5px 11px;
+  font-size: 12.5px;
+}
+.qs-h-clear {
+  font-size: 12px;
+  color: rgba(255,255,255,.66);
+  flex-shrink: 0;
+  padding: 3px 2px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+body:not(.has-bg) .qs-h-clear { color: var(--dim, #8A8A8A); }
+.qs-h-clear:active { opacity: .6; }
+
+.qs-h-head {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 12px; color: var(--dim, #8A8A8A);
+  padding: 0 2px 9px;
+}
+.qs-h-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.qs-tag {
+  max-width: 100%;
+  padding: 7px 13px; border-radius: 15px;
+  /* 同搜索框：玻璃 */
+  background: rgba(255,255,255,.16);
+  border: 1px solid rgba(255,255,255,.34);
+  color: #fff;
+  font-size: 13px; cursor: pointer;
+  -webkit-backdrop-filter: var(--pill-blur, blur(14px) saturate(1.7));
+  backdrop-filter: var(--pill-blur, blur(14px) saturate(1.7));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.18);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+body:not(.has-bg) .qs-tag {
+  background: var(--bg2, #2A2A2A);
+  border-color: var(--line, #3A3A3A);
+  color: var(--fg, #EDEDED);
+}
+.qs-tag:active { background: var(--bg3, #333333); }
+
+/* ───── 底部四 tab ───── */
+/* 底栏也是 fixed —— 同样不能半透明 + blur，会合成暗块。
+   用实色 barSolid，和页面底色同一系，看着才是"同一条界面"。 */
+/* ═══ 底部导航：浮动玻璃胶囊 ═══
+   原来是贴着屏幕底边的一条实色通栏。改成左右留边、圆角浮起的玻璃盒，
+   4 个选项均分装在盒里，背后是半透明 + 模糊。
+   ⚠️ 关于 backdrop-filter：全站其它地方我都关了（几十个元素一起实时模糊，
+   这台机器直接卡到划不动）。这里只有一条、面积小，是全站唯一能开的地方，
+   开在这儿代价可以接受。 */
+#tabbar {
+  position: fixed;
+  left: 12px; right: 12px;
+  bottom: calc(8px + var(--safe-bottom, 0px));
+  min-height: 58px;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 6px;
+  border-radius: 22px;
+  /* 半透明底 + 模糊：玻璃胶囊 */
+  background: rgba(20,48,78,.17);
+  -webkit-backdrop-filter: blur(18px) saturate(1.6);
+  backdrop-filter: blur(18px) saturate(1.6);
+  border: 1px solid rgba(255,255,255,.28);
+  box-shadow: 0 6px 22px rgba(0,0,0,.22);
+  z-index: 60;
+}
+/* 没设背景图的纯色主题上，玻璃会显得发灰，退回接近原来的实色 */
+body:not(.has-bg) #tabbar {
+  background: var(--barSolid, #5AA9F0);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-color: transparent;
+}
+#tabbar .tab {
+  flex: 1; background: none; border: 0;
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  gap: 3px;
+  color: rgba(255,255,255,.72);
+  font-size: 10.5px; cursor: pointer;
+  transition: color .2s, background .2s;
+  position: relative;
+  border-radius: 16px;
+}
+/* 选中：蓝底药丸 + 纯白字，和榜单选项用同一套语言 */
+#tabbar .tab.active {
+  background: rgba(74,168,246,.72);
+  color: #fff;
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.30);
+}
+body:not(.has-bg) #tabbar .tab { color: var(--dim, #8A8A8A); }
+/* 纯色主题上选中项也用蓝色，跟有背景图时保持一致
+   （原来这里是浅白，跟未选中的深色底区分度不够） */
+body:not(.has-bg) #tabbar .tab.active {
+  background: rgba(255,255,255,.34);
+  color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.34);
+}
+#tabbar .tab .tab-ico {
+  font-size: 19px; line-height: 1;
+  transition: transform .22s cubic-bezier(.2,.9,.3,1.3);
+}
+#tabbar .tab .tab-txt { letter-spacing: .4px; opacity: .85; }
+#tabbar .tab.active { color: var(--accent2, #C8F2FF); }
+#tabbar .tab.active .tab-ico { transform: translateY(-1px) scale(1.1); }
+#tabbar .tab.active .tab-txt { opacity: 1; font-weight: 600; }
+/* 选中项头顶一小段发光条，比只改颜色更明确 */
+#tabbar .tab.active::before {
+  content: '';
+  position: absolute; top: 0; left: 50%;
+  width: 22px; height: 2.5px;
+  margin-left: -11px;
+  border-radius: 0 0 3px 3px;
+  background: var(--accent2, #C8F2FF);
+  box-shadow: 0 0 8px rgba(200,242,255,.7);
+}
+#tabbar .tab:active { opacity: .65; }
+
+
+
+/* ══════════════════════════════════════
+   首页 3D 书脊选书（照轻小说文库那套做的）
+   一排书脊横铺，选中的那本放大前移，
+   左右两侧被透视压扁，做出纵深。
+   ══════════════════════════════════════ */
+/* 书脊区单独一个框 */
+.stage-card {
+  margin: 0 14px 8px;
+  padding: 4px 6px 2px;
+  border-radius: 20px;
+  border: 1px solid rgba(255,255,255,.28);
+  background: rgba(18,44,72,.22);
+  overflow: hidden;
+}
+body:not(.has-bg) .stage-card {
+  background: rgba(255,255,255,.05);
+  border-color: var(--line, rgba(255,255,255,.12));
+}
+
+#bookStage {
+  position: relative;
+  /* 原来 272px，加上下面标题一共 334px，快占掉半屏，
+     一进首页看到的就是一大块书脊。压到 190px，推荐区能早点露出来。 */
+  height: 190px;
+  margin: 2px 0 0;
+  perspective: 1100px;
+  perspective-origin: 50% 44%;
+  overflow: hidden;
+  -webkit-user-select: none; user-select: none;
+}
+/* 书脊后面的一束冷光，让整块不是一片死黑 */
+#bookStage::before {
+  content: '';
+  position: absolute; left: 50%; top: 46%;
+  width: 320px; height: 200px;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(ellipse at center,
+    rgba(143,214,240,.10) 0%,
+    rgba(143,214,240,.04) 40%,
+    transparent 72%);
+  pointer-events: none;
+  z-index: -1;
+}
+/* ⚠️ 这里曾经有 #bookStage::after —— 一条 44px 高的深色渐变带，
+   z-index:6 盖在封面之上，就是那块"黑色蒙版"。
+   修的时候我只写了 display:none 藏着它，同时 body.has-bg 里还有一条
+   覆盖规则会把它重新加回来 —— 所以有背景图时黑带又出现了。
+   教训：删掉就真删，别用 display:none 藏。整块已移除，不再占位。 */
+#bookRack {
+  position: absolute; left: 50%; top: 50%;
+  width: 0; height: 0;
+  transform-style: preserve-3d;
+  transform: translateZ(-90px) rotateX(4deg);
+}
+
+.bk {
+  position: absolute;
+  top: -105px;
+  width: 62px; height: 214px;
+  margin-left: -31px;
+  border-radius: 3px 6px 6px 3px;
+  /* 没有封面的书脊原来是实心深灰渐变，在浅色背景上一排看过去就是几道黑杠。
+     改成半透明深蓝，图能透上来；有封面时封面本来就盖住了它。 */
+  background: linear-gradient(105deg,
+    rgba(28,48,66,.72) 0%,
+    rgba(40,64,84,.64) 42%,
+    rgba(52,78,100,.58) 55%,
+    rgba(30,50,68,.70) 100%);
+  /* 原来内阴影 .55、外投影也 .55，书脊像贴在一块黑影里。
+     外投影留一点让书有厚度，内侧那道深黑去掉。 */
+  box-shadow: inset 3px 0 0 rgba(255,255,255,.10),
+              inset -1px 0 4px rgba(0,0,0,.22),
+              0 8px 18px rgba(0,0,0,.26);
+  transform-style: preserve-3d;
+  transition: transform .42s cubic-bezier(.22,.9,.28,1),
+              box-shadow .42s, filter .42s;
+  will-change: transform;
+  cursor: pointer;
+  overflow: hidden;
+}
+/* 书脊上的竖排书名 */
+.bk .bk-t {
+  position: absolute; left: 50%; top: 14px;
+  transform: translateX(-50%);
+  writing-mode: vertical-rl;
+  -webkit-writing-mode: vertical-rl;
+  text-orientation: upright;
+  font-size: 11px; line-height: 1.15;
+  letter-spacing: 1px;
+  color: #C8D6E2;
+  max-height: 176px;
+  overflow: hidden;
+  white-space: nowrap;
+  transition: color .3s;
+  z-index: 2;
+  text-shadow: 0 1px 3px rgba(0,0,0,.9);
+}
+/* 书脊上的封面缩略：铺满整条书脊，靠文字阴影保证书名还看得清 */
+.bk .bk-cover {
+  position: absolute; top: 0; right: 0; bottom: 0; left: 0;
+  width: 100%; height: 100%;
+  object-fit: cover;
+  z-index: 1;
+  opacity: .9;
+  filter: saturate(1.06) brightness(1);
+}
+/* 书脊高光条 */
+.bk::after {
+  content: '';
+  position: absolute; left: 5px; top: 0;
+  width: 2px; height: 100%;
+  background: linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,.02));
+  border-radius: 2px;
+}
+/* 选中：加宽成展示卡，封面亮出来，书名退成小字压底 */
+.bk.on {
+  width: 128px;
+  margin-left: -64px;
+  border-radius: 5px 9px 9px 5px;
+  box-shadow: inset 3px 0 0 rgba(127,214,232,.42),
+              inset -1px 0 5px rgba(0,0,0,.20),
+              0 14px 30px rgba(0,0,0,.30),
+              0 0 26px rgba(127,214,232,.30);
+  background: linear-gradient(105deg,
+    rgba(24,46,64,.78) 0%,
+    rgba(34,60,80,.70) 45%,
+    rgba(46,80,104,.64) 58%,
+    rgba(28,50,68,.76) 100%);
+}
+.bk.on .bk-t {
+  top: auto; bottom: 0; left: 0;
+  transform: none;
+  writing-mode: horizontal-tb;
+  -webkit-writing-mode: horizontal-tb;
+  width: 100%;
+  padding: 16px 6px 7px;
+  font-size: 10px; line-height: 1.25;
+  letter-spacing: 0;
+  max-height: 52px;
+  white-space: normal;
+  color: #EAF7FF;
+  text-align: center;
+  /* 原来是 .88 的近黑，选中书的下三分之一像被涂掉了。
+     改成柔和的深蓝半透明，字还是白的，但下面那张封面能透出来。 */
+  background: linear-gradient(180deg,
+    transparent 0%,
+    rgba(16,42,68,.55) 45%,
+    rgba(16,42,68,.78) 100%);
+}
+.bk.on .bk-cover {
+  opacity: 1;
+  filter: saturate(1.08) brightness(.96);
+}
+/* 两侧只做极轻微降饱和，别把人家的封面糊成灰的 */
+.bk:not(.on) .bk-cover { filter: saturate(.94) brightness(.9); }
+
+/* 选中书的书名 + 作者，压在书下方 */
+#bookCaption {
+  text-align: center;
+  padding: 2px 24px 6px;
+  min-height: 0;
+}
+#bookCaption .bc-name {
+  font-size: 16px; font-weight: 600; color: var(--fg, #EDEDED);
+  line-height: 1.35;
+  overflow: hidden; text-overflow: ellipsis;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+}
+#bookCaption .bc-meta {
+  margin-top: 5px; font-size: 12px; color: var(--dim, #8A8A8A);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* 「开始阅读」按钮去掉了：点书脊本身就进详情页，这个按钮多余，
+   还白占一行高度。样式保留不用，留着以后想加回来也方便。 */
+
+/* ───── 「我的」页 ───── */
+/* 头部：左统计 | 中间头像名字 | 右统计。
+   星稀要的是「不要外框，只留内部线条」——
+   所以统计块背景透明、没有圆角边框，只有三笔线：
+   标题下面一条横线、两列之间一条竖线、数字上面一条横线。 */
+.mine-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;   /* 两侧统计推到最外，中间留白自然居中 */
+  gap: 4px;
+  /* 星稀：头部和第一个卡片之间要空出「两张卡片之间那段距离」的量。
+     卡片间距是 14px（.mine-card 的 margin-bottom），所以这里给 8 + 28 = 36px，
+     等于两张卡片的间隔，头部和内容之间就有了明显的呼吸区。 */
+  padding: 22px 18px 36px;
+  position: relative;
+}
+
+/* 统计块：完全透明，只有内部线条 */
+.mh-box {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 130px;
+  display: flex;
+  flex-direction: column;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
+}
+.mh-title {
+  text-align: center;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 5px;
+  padding: 0 0 6px 5px;      /* 右边多补 letter-spacing 的尾距，视觉才真居中 */
+  color: var(--fg, #EDEDED);
+  text-shadow: 0 2px 8px rgba(0,0,0,.5);
+  /* 横线不再铺满整块 —— 星稀要它只跟「小说」「漫画」两个字一样长。
+     用伪元素画，宽度 = 2 个字 + 中间那点字距，正好压在标题下面居中。 */
+  position: relative;
+}
+.mh-title::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  /* 两个字 + 中间一个字距：18px × 2 + 5px 字距 ≈ 41px。
+     用 em 表达跟着字号走，字号调了这条线也自己跟着变。 */
+  width: calc(2em + 0.28em);
+  height: 1px;
+  background: rgba(255,255,255,.46);
+}
+
+/* 两列并排，中缝一条竖线 */
+.mh-cols {
+  display: flex;
+  align-items: stretch;
+}
+.mh-col {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  /* 星稀：书架/历史往中间那条竖线靠。左框的第一列靠右、第二列本来就贴中缝，
+     所以只要把「外侧那一列」往里推即可 —— 用 padding 做，不动 flex 比例。 */
+  padding: 10px 2px 0;
+}
+/* 星稀：书架/历史都往中间那条竖线靠。
+   每列里的内容本来是居中的，居中就离中缝远 —— 所以把「外侧」那份空白
+   挪到外侧去，内容自然贴向中缝。
+   左框：中缝在右边 → 内容往右推（padding-left 挤掉左边的空白）
+   右框：中缝在左边 → 内容往左推（padding-right 挤掉右边的空白） */
+/*
+   左框：书架(左) | 中缝 | 历史(右)
+   右框：历史(左) | 中缝 | 书架(右)
+   四列各自朝中缝方向挤掉外侧空白，这样两边的字都贴着那条竖线。
+*/
+.mh-box:first-child .mh-col:first-child { padding-left: 11px; }  /* 左框·书架 往右 */
+.mh-box:first-child .mh-col:last-child  { padding-right: 11px; } /* 左框·历史 往左 */
+.mh-box:last-child  .mh-col:first-child { padding-left: 11px; }  /* 右框·历史 往右 */
+.mh-box:last-child  .mh-col:last-child  { padding-right: 11px; } /* 右框·书架 往左 */
+/* 中缝竖线：从标题下一直贯穿到数字下 */
+.mh-col + .mh-col {
+  border-left: 1px solid rgba(255,255,255,.46);
+}
+
+/* 列名竖排：书架 / 历史 两个字上下一摞，字号加大 */
+.mh-colname {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  letter-spacing: 3px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--fg, #EDEDED);
+  opacity: .92;
+  text-shadow: 0 2px 8px rgba(0,0,0,.5);
+  /* 名字下面那道横线：只在本列宽度内，就是图里数字上面那道线 */
+  border-bottom: 1px solid rgba(255,255,255,.46);
+  padding-bottom: 8px;
+}
+/* 数字落在列底，字号加大 */
+.mh-num {
+  font-size: 21px;
+  font-weight: 700;
+  color: var(--fg, #EDEDED);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 2px 8px rgba(0,0,0,.5);
+  padding-top: 2px;
+}
+
+/* 中间：头像 + 名字 */
+.mh-mid {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  position: relative;
+  z-index: 1;
+  padding-top: 2px;
+}
+.mh-mid .avatar {
+  width: 80px; height: 80px; border-radius: 50%;
+  background: var(--bg3, #333333);
+  border: 2px solid rgba(255,255,255,.60);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 30px; font-weight: 600;
+  color: var(--accent2, #C8F2FF);
+  overflow: hidden; flex-shrink: 0;
+  box-shadow: 0 0 0 5px rgba(255,255,255,.10),
+              0 8px 22px rgba(0,0,0,.38);
+  position: relative;
+}
+.mh-mid .avatar::after {
+  content: '';
+  position: absolute; inset: 0; border-radius: 50%;
+  background: radial-gradient(circle at 34% 26%,
+    rgba(255,255,255,.34), transparent 62%);
+  pointer-events: none;
+}
+.mh-mid .avatar img { width: 100%; height: 100%; object-fit: cover; }
+
+/* 名字：星稀要求放大一倍。原来 16px → 现在 30px，
+   放在头像下面作为整块的重心。 */
+.mine-name {
+  font-size: 30px;
+  font-weight: 700;
+  color: var(--fg, #EDEDED);
+  letter-spacing: 1px;
+  line-height: 1.15;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+  text-shadow: 0 2px 10px rgba(0,0,0,.45);
+}
+
+/* 编辑按钮：头部下面一小条，居中 */
+/* 「编辑」按钮已删（星稀：点头像就能进编辑，多一个键多余） */
+
+/* 头像右侧的铅笔：唯一进编辑面板的入口。
+   做成半透明圆钮，压在头像旁边，不抢头像的视线。 */
+
+/* 卡片：不再是一格一格的硬边框，靠半透明底 + 大圆角连成一片 */
+.mine-card {
+  margin: 0 16px 14px;
+  background: var(--glass-bg, rgba(20,52,86,.13));
+  border: 1.5px solid rgba(255,255,255,.36);
+  border-radius: var(--r-l, 20px);
+  overflow: hidden;
+  box-shadow: 0 8px 26px rgba(0,0,0,.18), var(--glass-hl);
+  -webkit-backdrop-filter: var(--glass-blur, blur(22px) saturate(1.9));
+  backdrop-filter: var(--glass-blur, blur(22px) saturate(1.9));
+}
+/* ── 左侧竖排分类标签（阅历 / 资源 / 个人）──
+   卡片变成左右两栏：左边一条窄的竖排标签，右边是原来那些行。
+   竖排用 writing-mode，比逐字加 <br> 干净，字数变了也不用改样式。 */
+.mine-card {
+  display: flex;
+  align-items: stretch;
+}
+.mine-cat {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* 写 width 而不是 flex-basis：竖排文字时 flex 的 auto 基准算不准，
+     宽度会被文字撑成 padding 撑出来的宽度。 */
+  /* 星稀：框尺寸不变，只把字号撑大让文字填满框。
+     所以栏宽退回 40px，靠减小自身内距给字腾地方。 */
+  width: 40px;
+  min-width: 40px;
+  padding: 14px 0;
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  /* 框有那么大，字太小会显得空 —— 提到 16px、加重到 700，
+     字距也跟着放宽，竖排才立得住。 */
+  letter-spacing: 4px;
+  font-size: 17.5px;
+  font-weight: 700;
+  color: var(--accent2, #C8F2FF);
+  background: rgba(255,255,255,.09);
+  border-right: 1px solid rgba(255,255,255,.20);
+  opacity: .96;
+}
+/* 行区：撑满卡片余下宽度，里面的行还是竖着排 */
+.mine-rows {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* 「关于沉书」那张卡没有左侧标签，行区直接铺满整个卡片。
+   不用 :has() —— 旧 WebView 不认，直接给那张卡一个 class。 */
+.mine-card.mc-plain .mine-rows { width: 100%; }
+
+.mine-row {
+  display: flex; align-items: center;
+  padding: 15px 15px;
+  gap: 13px;
+  border-bottom: 1px solid rgba(255,255,255,.055);
+  cursor: pointer;
+  transition: background .18s;
+}
+.mine-rows > .mine-row:last-child { border-bottom: 0; }
+.mine-row:active { background: var(--card-bg-hi, rgba(255,255,255,.09)); }
+
+/* 图标放进小圆角方块里，比裸字符精致得多 */
+.mine-row .mr-ico {
+  width: 30px; height: 30px;
+  flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 10px;
+  background: rgba(255,255,255,.16);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.2);
+  font-size: 15.5px;
+  color: var(--accent2, #C8F2FF);
+  line-height: 1;
+}
+.mine-row .mr-t {
+  flex: 1; font-size: 17.5px; font-weight: 600;
+  color: var(--fg, #EDEDED);
+  letter-spacing: .4px;
+  text-shadow: 0 1px 6px rgba(0,0,0,.35);
+}
+.mine-row .mr-badge {
+  min-width: 20px; padding: 2px 8px;
+  border-radius: 10px;
+  /* 徽标在背景图上很容易糊掉，给个实一点的底 + 一圈描边 */
+  background: rgba(255,255,255,.22);
+  border: 1.5px solid rgba(255,255,255,.36);
+  color: var(--accent2, #C8F2FF);
+  font-size: 13.5px; font-weight: 700;
+  text-align: center;
+}
+.mine-row .mr-badge:empty { display: none; }
+.mine-foot {
+  text-align: center; padding: 22px 0 10px;
+  font-size: 12.5px; color: var(--dim, #7FA3BF);
+  opacity: .65;
+  letter-spacing: .6px;
+}
+
+/* ───── 个人中心编辑面板 ───── */
+/* tp-sheet 左右 padding 是 0（书源/配色那些靠 .tp-list 自己加内缩），
+   这个面板没有那层包装，所以左右留白要自己补，否则按钮会顶到屏幕边。 */
+.prof-body {
+  padding: 4px 25px 22px;
+}
+.prof-avatar-wrap {
+  display: flex; flex-direction: column;
+  align-items: center; gap: 14px;
+  padding: 14px 0 26px;
+}
+.prof-avatar {
+  width: 96px; height: 96px; border-radius: 50%;
+  background: var(--bg3, #333333);
+  border: 2px solid var(--accent2, #C8F2FF);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 36px; font-weight: 600;
+  color: var(--accent2, #C8F2FF);
+  overflow: hidden;
+  box-shadow: 0 0 0 5px rgba(255,255,255,.06), 0 8px 24px rgba(0,0,0,.34);
+  position: relative;
+}
+.prof-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.prof-pick {
+  border: 1px solid rgba(255,255,255,.28);
+  background: rgba(255,255,255,.10);
+  color: var(--accent2, #C8F2FF);
+  font-size: 13px;
+  padding: 8px 22px;
+  border-radius: 17px;
+  cursor: pointer;
+  transition: background .18s;
+}
+.prof-pick:active { background: rgba(255,255,255,.22); }
+
+.prof-field { padding: 0 2px; }
+.prof-label {
+  display: block;
+  font-size: 12.5px;
+  color: var(--dim, #A9D2F0);
+  opacity: .85;
+  padding: 0 3px 8px;
+  letter-spacing: .3px;
+}
+.prof-input {
+  width: 100%;
+  box-sizing: border-box;
+  background: rgba(0,0,0,.22);
+  border: 1px solid rgba(255,255,255,.18);
+  border-radius: 13px;
+  padding: 13px 14px;
+  font-size: 15px;
+  color: var(--fg, #EDEDED);
+  outline: none;
+  transition: border-color .18s;
+}
+.prof-input:focus { border-color: var(--accent2, #C8F2FF); }
+.prof-input::placeholder { color: rgba(255,255,255,.32); }
+
+/* 两个按钮：等宽等高、同一个圆角，左右留出和面板一致的内缩。
+   以前一个用了 .tp-cancel（自带 margin，撑满了整行）、
+   另一个是 flex:2，宽度和高度都不一样，看着歪。 */
+.prof-acts {
+  display: flex;
+  gap: 12px;
+  padding: 2px 25px 0;   /* 和上面内容同一套左右留白 */
+}
+.prof-btn {
+  flex: 1 1 0;          /* 等宽 */
+  min-width: 0;
+  height: 46px;          /* 等高 */
+  border: 0;
+  border-radius: 14px;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity .18s, background .18s;
+}
+.prof-btn:active { opacity: .8; }
+.prof-btn-ghost {
+  background: rgba(255,255,255,.12);
+  color: var(--fg, #EDEDED);
+}
+.prof-btn-main {
+  background: var(--accent2, #C8F2FF);
+  color: #0A2A44;
+}
+
+/* ───── 配色选择面板 ───── */
+.theme-picker {
+  position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 200;
+  display: none;
+}
+.theme-picker .tp-mask {
+  position: absolute; top: 0; right: 0; bottom: 0; left: 0;
+  background: rgba(0,0,0,.5);
+}
+/* 弹层改成一整块毛玻璃：和底部导航栏同一套参数
+   （rgba(20,48,78,.17) + blur(18px) saturate(1.6)），
+   不再是原来那种不透明的深色渐变板。 */
+.theme-picker .tp-sheet {
+  position: absolute; left: 10px; right: 10px;
+  bottom: calc(10px + var(--safe-bottom, 0px));
+  background: rgba(20,48,78,.17);
+  -webkit-backdrop-filter: blur(18px) saturate(1.6);
+  backdrop-filter: blur(18px) saturate(1.6);
+  border: 1.5px solid rgba(255,255,255,.28);
+  border-radius: 22px;
+  padding: 10px 0 calc(10px + var(--safe-bottom, 0px));
+  max-height: 76vh; overflow-y: auto;
+  animation: tpUp .24s cubic-bezier(.2,.9,.3,1);
+  box-shadow: 0 8px 40px rgba(0,0,0,.38),
+              inset 0 1px 0 rgba(255,255,255,.18);
+}
+.theme-picker .tp-sheet::before {
+  content: '';
+  display: block;
+  width: 38px; height: 4px;
+  margin: 0 auto 12px;
+  border-radius: 2px;
+  background: rgba(255,255,255,.22);
+}
+@keyframes tpUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
+.tp-head {
+  text-align: center; padding: 12px 0 12px;
+  font-size: 16px; font-weight: 700;
+  color: #EDEDED;
+  letter-spacing: 1px;
+  border-bottom: 1px solid rgba(255,255,255,.18);
+  margin: 0 12px 6px;
+}
+.tp-list { padding: 8px 12px; }
+/* 每一项单独一个玻璃小框，项与项之间有间隔 —— 不再是贴在一起的长条 */
+.tp-item {
+  display: flex; align-items: center; gap: 14px;
+  margin: 0 0 8px;
+  padding: 12px 14px;
+  border-radius: 13px;
+  background: rgba(255,255,255,.10);
+  border: 1px solid rgba(255,255,255,.22);
+  cursor: pointer;
+  transition: background .16s;
+}
+.tp-item:active { background: rgba(255,255,255,.09); }
+.tp-swatch {
+  width: 44px; height: 44px; border-radius: 12px;
+  flex-shrink: 0;
+  border: 1px solid rgba(255,255,255,.14);
+  display: flex; align-items: flex-end; justify-content: center;
+  padding-bottom: 6px;
+  box-shadow: 0 3px 10px rgba(0,0,0,.28);
+}
+.tp-swatch i {
+  display: block; width: 18px; height: 4px; border-radius: 2px;
+}
+.tp-name { flex: 1; font-size: 15px; color: var(--fg, #EDEDED); }
+.tp-sub { font-size: 11px; color: var(--dim, #8A8A8A); }
+.tp-check {
+  width: 20px; text-align: center;
+  color: var(--accent, #8FC7E8); font-size: 16px;
+}
+.tp-cancel {
+  display: block; width: calc(100% - 24px); margin: 10px 12px 4px;
+  padding: 14px; border: 1px solid rgba(255,255,255,.24);
+  border-radius: 13px;
+  background: rgba(255,255,255,.13); color: #EDEDED;
+  font-size: 15px;
+  transition: transform .15s;
+}
+.tp-cancel:active { transform: scale(.98); opacity: .82; }
+
+/* ───── 书源管理面板 ───── */
+/* 弹层是固定的深底，里面的字也得跟着固定成浅色，
+   不能再用 var(--fg) —— 小可主题下那是白色，在深底上确实还行，
+   但浅色主题（白昼）下会变成黑字压深底，所以统一写死。 */
+/* 弹层固定是深玻璃底，里面的字也得固定成浅色，
+   不能跟主题走（白昼主题下白字会糊成看不见）。 */
+.theme-picker .tp-sheet { color: #E8EEF6; }
+.theme-picker .tp-sheet .tp-head {
+  color: #EDEDED;
+  border-bottom-color: rgba(255,255,255,.18);
+}
+.theme-picker .tp-sheet .tp-cancel {
+  background: rgba(255,255,255,.13);
+  border: 1px solid rgba(255,255,255,.24);
+  color: #EDEDED;
+}
+
+.src-tip {
+  margin: 8px 12px 4px;
+  padding: 10px 13px;
+  border-radius: 12px;
+  background: rgba(255,255,255,.07);
+  border: 1px solid rgba(255,255,255,.16);
+  font-size: 12px; line-height: 1.55;
+  color: #B7C7D8;
+}
+.src-list { padding: 6px 12px; }
+.src-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px 14px; border-radius: 13px;
+  margin-bottom: 8px;
+  background: rgba(255,255,255,.10);
+  border: 1px solid rgba(255,255,255,.22);
+  transition: background .16s;
+}
+.src-row:active { background: rgba(255,255,255,.20); }
+.src-row .sr-main { flex: 1; min-width: 0; }
+.src-row .sr-name {
+  font-size: 14.5px; color: #E8EEF6;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.src-row .sr-sub {
+  font-size: 11px; margin-top: 3px;
+  color: #8FA3B8;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.src-row.is-off .sr-name,
+.src-row.is-off .sr-sub { opacity: .42; }
+/* 开关本体 */
+.src-sw {
+  width: 46px; height: 26px; flex-shrink: 0;
+  border-radius: 13px; position: relative;
+  background: rgba(255,255,255,.16);
+  transition: background .2s;
+  cursor: pointer;
+}
+.src-sw::after {
+  content: '';
+  position: absolute; left: 3px; top: 3px;
+  width: 20px; height: 20px; border-radius: 50%;
+  background: #fff;
+  transition: transform .2s;
+  box-shadow: 0 1px 4px rgba(0,0,0,.25);
+}
+.src-sw.on { background: #2E86C8; }
+/* 需要登录/验证的源：一个按钮，不是开关 */
+.src-gobtn {
+  flex-shrink: 0;
+  height: 32px; padding: 0 14px;
+  border: 1px solid rgba(120,200,255,.55);
+  border-radius: 16px;
+  background: rgba(46,134,200,.30);
+  color: #CFE9FF;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.src-gobtn:active { background: rgba(46,134,200,.52); }
+.src-filebar {
+  display: flex; gap: 9px;
+  padding: 6px 12px 2px;
+}
+.src-filebar button {
+  flex: 1 1 0;
+  height: 40px;
+  border-radius: 12px;
+  border: 1px solid rgba(255,255,255,.24);
+  background: rgba(255,255,255,.11);
+  color: #E8EEF6;
+  font-size: 13.5px;
+}
+.src-filebar button:active { background: rgba(255,255,255,.20); }
+/* 源列表顶部那一行「漫画源 · 2 个」—— 只是说明这是哪个板块的源，
+   不是可点的条目，所以没有开关、背景压淡，别让它看着像一行空源。 */
+.src-cap {
+  display: block;
+  font-size: 12px;
+  padding: 6px 14px 4px;
+  color: var(--dim, #8A8A8A);
+  letter-spacing: .5px;
+  background: transparent;
+}
+.src-sw.on::after { transform: translateX(20px); }
+/* 不能搜索的源（轻小说文库那类）标一下，别让人以为关掉了 */
+.src-tagline {
+  font-size: 10px; padding: 1px 6px; border-radius: 7px;
+  background: rgba(255,255,255,.10); color: var(--dim, #8A8A8A);
+  margin-left: 6px; vertical-align: 1px;
+}
+
+/* ═══════════════════════════════════════
+   自定义背景图
+   —— 铺在内容后面；阅读页/目录页自带实底，
+      会在视觉上盖住它，所以不影响看字。
+   ═══════════════════════════════════════ */
+/* 背景图直接铺在 body 上，再叠一层主题色纱。
+   教训：之前用 z-index:-1 的独立 fixed 图层 + body 不透明底色，
+   图被 body 整个盖住，等于没设。 */
+body.has-bg {
+  /* body 自己不再画图了 —— 画在 #appBg 那一层上（见文件末尾）。
+     这里只留个底色兜底：图还没解码出来时先看到它，不是白屏。 */
+  background-color: transparent;
+  background-image: none;
+  /* 给 body 建一个堆叠上下文，让 #appBg 的 z-index:-1 老实沉到
+     所有内容下面，而不是沉到 html 背景后面去（那样就看不见图了）。 */
+  isolation: isolate;
+}
+/* ══════════ 全屏背景图（唯一的背景层）══════════
+   整张页面只有这一处画背景图。position: fixed 让它完全不跟着内容滚，
+   所以顶栏、内容区滚到哪儿看到的都是同一张图的同一块 —— 不可能出现接缝、
+   也不会出现「图滚走了露出一条纯色」那种情况。
+   ⚠️ 不用 background-attachment: fixed（那是踩过的坑：滚动容器上带 fixed，
+   WebView 会单开合成图层，变成顶上那条黑带）。这里用的是「一个 fixed 定位
+   的元素 + 它自己的普通 background」，走的是完全不同的渲染路径。 */
+#appBg {
+  display: none;
+  position: fixed;
+  left: 0; top: 0; right: 0; bottom: 0;
+  z-index: -1;                 /* 沉到所有内容后面 */
+  pointer-events: none;        /* 永不挡点击 */
+  background-image:
+    linear-gradient(var(--bg-scrim, rgba(20,60,110,.28)),
+                    var(--bg-scrim, rgba(20,60,110,.28))),
+    var(--bg-img);
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+}
+body.has-bg #appBg { display: block; }
+
+/* 目录页 / 阅读页要能盖住背景图，只在自己那块铺实底。
+   注意不能再写成整屏实色 —— 它们现在是页面里的一段，不是浮层了。 */
+/* 目录页：跟着主题走，也让自定义背景图透出来。
+   ⚠️ 原来这里写的是实色 var(--bg)，等于给目录页糊了一层不透明板，
+   把 body 的背景图整个盖掉了 —— 所以目录页看着总是一片死蓝。
+   现在有背景图时用半透明深纱（保证章节名看得清），没图时退回主题色。 */
+#view-toc {
+  background: var(--bg, #4E95E0);
+}
+
+/* ══════════ 详情页 ══════════
+   布局：简介区自己滚，按钮条钉在它下面 —— 不要跟着内容滚。
+   按钮条的位置是「紧贴底部导航栏上面那一栏」，所以它的下边距要
+   正好避开那个浮起的胶囊（离底 8px + 58px 高 + 一点余量）。
+   ⚠️ 高度绝对不能用 100vh：浮起来的导航栏不占文档流，100vh 会把
+   按钮条算到导航栏底下被挡住。用 100% 让它去填 body 剩下的那块。 */
+/* ⚠️ padding-bottom 必须显式清零：.view 默认给底部留了 78px（给浮起导航栏
+   让位），详情页这块位已经由按钮条自己用 margin-bottom 让出来了，
+   再叠一次就会有两条 78px，按钮被顶到屏幕中间。 */
+/* 详情页整体：占满 body 给的那块高度，内部两段（简介 / 按钮条）。
+   ⚠️ 底部的 78px 让位（浮起的胶囊导航栏）只写在 padding 里，
+   ⚠️ 高度绝对不能再写 height:100% —— 那 100% 是「body 扣掉顶栏之后」
+   的高度，再叠 78px 的 padding 就等于 100% + 78px，整块溢出屏幕，
+   按钮条被推到导航栏下面只露一条边（就是截图里那样）。
+   现在改成 flex:1 1 auto + min-height:0，让它去吃「剩余空间」而不是
+   去算「百分比」，高度天然就是「屏幕 − 顶栏」，不会溢出。 */
+.view.detail-view {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding-bottom: calc(78px + var(--safe-bottom, 0px));
+}
+.view.active.detail-view {
+  display: flex; flex-direction: column;
+  overflow: hidden;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.detail-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  /* 底部留一点空，简介太长时最后一个字不会紧贴按钮条 */
+  padding: 0 0 6px;
+  -webkit-overflow-scrolling: touch;
+}
+/* 按钮条：不滚，永远贴在详情区最下面 —— 也就是导航栏上面那一栏。 */
+.detail-acts {
+  display: flex; gap: 10px;
+  padding: 10px 16px 8px;
+  flex-shrink: 0;
+  background: transparent;
+}
+/* 详情页底部按钮 —— 和目录里的章节卡片用「同一组数值」，
+   不是"看起来差不多"，是真的同一个底色/同一个圆角/同一条描边：
+     目录卡片：border-radius 14px，background rgba(10,28,48,.52)，边框 .20
+   上一版我在这写了白纱 (255,255,255,.14)，章节卡是深蓝纱，两排东西
+   摆在一起一眼就能看出不是一个系列。现在照抄目录的数值。 */
+/* 详情页底部三颗按钮 —— 星稀要的是「续看」长得像目录里那一张卡，
+   另外两颗退一步做次要样式。所以主按钮 = 目录卡片原样，次要 = 更淡一层。 */
+body .detail-acts .btn, body.has-bg .detail-acts .btn {
+  flex: 1; min-width: 0;
+  height: 46px;
+  border-radius: 14px;
+  /* 次要按钮：同一族深蓝纱，但更淡、描边更弱，视觉上退后一层 */
+  background: rgba(10,28,48,.34);
+  border: 1px solid rgba(255,255,255,.16);
+  color: rgba(255,255,255,.92);
+  font-size: 14px;
+  font-weight: 500;
+  box-shadow: 0 3px 10px rgba(0,0,0,.14);
+  transition: background .16s, transform .16s, border-color .16s;
+}
+body .detail-acts .btn:active, body.has-bg .detail-acts .btn:active {
+  background: rgba(10,28,48,.70);
+  transform: scale(.985);
+}
+/* 主按钮（开始阅读 / 开始看 / 续看）：目录的选中态是蓝底，
+   主按钮跟它同一族色 —— 半透明蓝，不是死板实心。
+   圆角、描边宽度、高度全部和旁边两颗一致，只差颜色。 */
+/* 主按钮（续看/开始看/开始阅读）：直接用目录卡片的原数值 ——
+   同一块深蓝纱、同一条描边、同一个圆角，它就是"那张卡"。 */
+body .detail-acts .btn.primary, body.has-bg .detail-acts .btn.primary {
+  background: rgba(10,28,48,.52);
+  border: 1px solid rgba(255,255,255,.20);
+  color: #fff;
+  font-size: 14.5px;
+  font-weight: 600;
+  box-shadow: 0 4px 14px rgba(0,0,0,.16);
+}
+body .detail-acts .btn.primary:active, body.has-bg .detail-acts .btn.primary:active { background: rgba(60,140,214,.82); }
+/* 纯色主题：目录卡片在那个主题下用的是 .28（见 .toc-item），
+   按钮跟着走，别只在自己这套里用 .52。 */
+body:not(.has-bg) .detail-acts .btn,
+body:not(.has-bg).detail-acts .btn {
+  background: rgba(20,52,86,.13);
+  border-color: rgba(255,255,255,.14);
+}
+
+/* 「已在书架」高亮 —— 加了以后不能还是跟没加一样灰着，
+   读者需要一眼看出这本书已经收进来了。
+   用强调色描边 + 淡蓝底 + 一个小勾，和目录里「当前章」同一套语言。 */
+body .detail-acts .btn.in-shelf,
+body.has-bg .detail-acts .btn.in-shelf {
+  background: rgba(88,170,240,.28);
+  border: 1px solid rgba(143,199,232,.66);
+  color: #EAF6FF;
+  font-weight: 600;
+  box-shadow: 0 0 0 1px rgba(143,199,232,.18), 0 4px 14px rgba(30,90,150,.24);
+}
+body .detail-acts .btn.in-shelf:active,
+body.has-bg .detail-acts .btn.in-shelf:active {
+  background: rgba(88,170,240,.40);
+}
+
+/* 「下载全本」进行中：淡蓝呼吸，和「已在书架」区分开
+   —— 两个都是蓝的容易混，下载中给一层流动的高光。 */
+body .detail-acts .btn.dl-ing,
+body.has-bg .detail-acts .btn.dl-ing {
+  background: rgba(60,140,214,.30);
+  border-color: rgba(143,199,232,.55);
+  color: #EAF6FF;
+  animation: dlBreath 1.6s ease-in-out infinite;
+}
+@keyframes dlBreath {
+  0%, 100% { opacity: .82; }
+  50%      { opacity: 1; }
+}
+/* 下载完成：换成稳的绿，一眼看出「这本已经在手机里了」 */
+body .detail-acts .btn.dl-done,
+body.has-bg .detail-acts .btn.dl-done {
+  background: rgba(60,180,130,.30);
+  border-color: rgba(140,225,190,.62);
+  color: #E8FFF4;
+  font-weight: 600;
+}
+/* 高亮态后面跟一个小勾，不用改文案也认得出来 */
+body .detail-acts .btn.in-shelf::after {
+  content: '✓';
+  margin-left: 5px;
+  font-size: 12px;
+  opacity: .9;
+}
+/* 没有背景图（纯色主题）时，章节卡也是同一套深蓝纱，
+   所以按钮不用另写一套 —— 这里只是把边框压深一点点对齐。 */
+
+/* 漫画详情底部三颗按钮：中间那个「续看 第2话 杨戬变身」会很长，
+   平分宽度时会把它压成两行。让它多占一点，并且允许换行不撑破。 */
+#comicDetailActs .btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-left: 8px; padding-right: 8px;
+  font-size: 14px;
+  line-height: 1.25;
+  white-space: normal;
+  word-break: break-word;
+}
+body.has-bg #view-toc {
+  background: transparent;
+}
+/* 有背景图时，目录的每一行自己垫半透明底，不然字糊在花图上没法看 */
+body.has-bg .toc-item {
+  background: rgba(10,28,48,.52);
+  border-color: rgba(255,255,255,.20);
+}
+body.has-bg .toc-item:active { background: rgba(10,28,48,.68); }
+/* 漫画目录同一套纱 —— 两边目录现在是同一种卡片，纱也要一样厚，
+   不然底色花的时候漫画那边字会飘、小说那边清楚。 */
+body.has-bg .ctoc-row {
+  background: rgba(10,28,48,.52);
+  border-color: rgba(255,255,255,.20);
+}
+body.has-bg .ctoc-row:active { background: rgba(10,28,48,.68); }
+body.has-bg .ctoc-row.cur {
+  background: rgba(28,62,104,.72);
+  border-color: rgba(143,199,232,.60);
+}
+
+/* ══════ 目录页整体加一层纱 ══════
+   只有每一行加底，行与行之间那 7px 缝隙还是花图，整页看过去仍然是
+   「字压在水面上」。给整个目录页垫一层浅纱，两者叠加之后每一章都清清楚楚。
+   ⚠️ 这一层必须很淡（.30 左右）：太厚会把背景图盖死，变成一块蓝板子。 */
+body.has-bg #view-comic-toc,
+body.has-bg #view-toc {
+  background:
+    linear-gradient(rgba(8,26,44,.30), rgba(8,26,44,.30));
+}
+/* 目录页顶部那条「共 N 话 / 跳段 / 正序」也要在这一层纱之上，
+   所以给它一点自己的底，免得文字直接压在纱和图的交界处。 */
+body.has-bg .toc-head {
+  background: linear-gradient(rgba(8,26,44,.22), rgba(8,26,44,0));
+}
+
+
+/* 背景图选择面板复用配色面板的样式，补两格缩略图布局 */
+#bgList { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding: 4px 14px 10px; }
+.bg-item {
+  position: relative;
+  border-radius: 13px;
+  overflow: hidden;
+  cursor: pointer;
+  border: 1.5px solid rgba(255,255,255,.22);
+  background: rgba(255,255,255,.10);
+  transition: border-color .18s, transform .15s;
+}
+.bg-item:active { transform: scale(.96); }
+.bg-item.on { border-color: var(--accent2, #EAFBFF); }
+.bg-item .bg-thumb {
+  width: 100%; height: 0; padding-bottom: 133.33%;   /* 3:4，不用 aspect-ratio */
+  background-size: cover; background-position: center;
+  display: block;
+}
+.bg-item .bg-name {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  padding: 5px 7px;
+  font-size: 11px; color: #fff;
+  background: linear-gradient(180deg, transparent, rgba(0,0,0,.72));
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.bg-item.add .bg-thumb {
+  display: flex; align-items: center; justify-content: center;
+  font-size: 26px; color: rgba(255,255,255,.7);
+  background: rgba(255,255,255,.06);
+}
+.bg-item.none-bg .bg-thumb {
+  display: flex; align-items: center; justify-content: center;
+  font-size: 12.5px; color: rgba(255,255,255,.6);
+  background: repeating-linear-gradient(45deg,
+    rgba(255,255,255,.05) 0 8px, rgba(255,255,255,.09) 8px 16px);
+}
+
+/* ═══════════ 关于沉书 ═══════════ */
+/* 毛玻璃弹窗，取的是底部导航栏那一套：rgba 半透明底 + blur(18px) saturate(1.6)。
+   导航栏能用得住 blur，因为这个弹窗一次只有一个、面积也不大。 */
+.about-sheet {
+  position: fixed; inset: 0;
+  z-index: 200;
+  display: none;
+}
+.about-sheet.show { display: block; }
+
+.ab-mask {
+  position: absolute; inset: 0;
+  background: rgba(6,16,28,.46);
+  -webkit-backdrop-filter: blur(3px);
+  backdrop-filter: blur(3px);
+  animation: abFade .2s ease;
+}
+@keyframes abFade { from { opacity: 0; } to { opacity: 1; } }
+
+.ab-card {
+  position: absolute;
+  left: 50%; top: 50%;
+  transform: translate(-50%,-50%);
+  width: calc(100% - 48px);
+  max-width: 340px;
+  max-height: 78vh;
+  display: flex;
+  flex-direction: column;
+  /* ⚠️ 导航栏同款玻璃：底色 rgba(20,48,78,.17) + blur(18px) saturate(1.6) */
+  background: rgba(20,48,78,.17);
+  -webkit-backdrop-filter: blur(18px) saturate(1.6);
+  backdrop-filter: blur(18px) saturate(1.6);
+  border: 1.5px solid rgba(255,255,255,.30);
+  border-radius: 20px;
+  box-shadow: 0 10px 40px rgba(0,0,0,.34),
+              inset 0 1px 0 rgba(255,255,255,.20);
+  padding: 22px 20px 16px;
+  box-sizing: border-box;
+  animation: abUp .24s cubic-bezier(.2,.9,.3,1);
+}
+@keyframes abUp {
+  from { opacity: 0; transform: translate(-50%,-46%) scale(.96); }
+  to   { opacity: 1; transform: translate(-50%,-50%) scale(1); }
+}
+/* 没背景图的纯色主题上，玻璃会发灰，退回实色（和导航栏同一处理） */
+body:not(.has-bg) .ab-card {
+  background: rgba(16,38,62,.96);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* 顶部：创作者 + 版本 */
+.ab-top { text-align: center; padding-bottom: 16px; }
+.ab-author {
+  font-size: 16px; font-weight: 700;
+  color: var(--fg, #EDEDED);
+  letter-spacing: .5px;
+}
+.ab-ver {
+  font-size: 12px;
+  color: var(--dim, #A9D2F0);
+  opacity: .8;
+  margin-top: 5px;
+  letter-spacing: .5px;
+}
+
+/* 小说 / 漫画 切换：两个药丸，和 App 里其它分段控件一个调子 */
+.ab-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.ab-tab {
+  flex: 1 1 0;
+  height: 34px;
+  border: 1px solid rgba(255,255,255,.24);
+  border-radius: 10px;
+  background: rgba(255,255,255,.07);
+  color: var(--dim, #A9D2F0);
+  font-size: 13px;
+  cursor: pointer;
+  transition: background .18s, color .18s, border-color .18s;
+}
+.ab-tab.active {
+  background: rgba(255,255,255,.22);
+  border-color: rgba(255,255,255,.46);
+  color: var(--fg, #EDEDED);
+  font-weight: 600;
+}
+.ab-tab:active { opacity: .8; }
+
+/* 站点列表：可滚，省得源多了把弹窗撑爆 */
+.ab-sites {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  min-height: 60px;
+  max-height: 32vh;
+  margin-bottom: 14px;
+}
+.ab-site {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 7px 2px;
+  border-bottom: 1px solid rgba(255,255,255,.09);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.ab-site:last-child { border-bottom: 0; }
+.ab-site-name {
+  flex: 0 0 auto;
+  color: var(--fg, #EDEDED);
+  font-weight: 600;
+}
+.ab-site-url {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--dim, #A9D2F0);
+  opacity: .72;
+  font-size: 11.5px;
+  word-break: break-all;
+}
+.ab-empty {
+  text-align: center;
+  padding: 18px 0;
+  font-size: 12.5px;
+  color: var(--dim, #A9D2F0);
+  opacity: .7;
+}
+
+.ab-note {
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--dim, #A9D2F0);
+  opacity: .72;
+  text-align: center;
+  padding: 0 4px 16px;
+}
+
+.ab-ok {
+  height: 44px;
+  border: 1px solid rgba(255,255,255,.28);
+  border-radius: 13px;
+  background: rgba(255,255,255,.16);
+  color: var(--fg, #EDEDED);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 2px;
+  cursor: pointer;
+  transition: background .18s;
+}
+.ab-ok:active { background: rgba(255,255,255,.28); }
+
+/* ═══════════ 书架编辑（置顶 / 删除） ═══════════ */
+/* 右上角那个「编辑」：和书源面板的按钮一个调子 */
+.bs-edit {
+  margin-left: auto;
+  height: 30px;
+  padding: 0 15px;
+  border: 1px solid rgba(255,255,255,.30);
+  border-radius: 15px;
+  /* 星稀：编辑键要有毛玻璃感。按钮小，开模糊不至于卡
+     （--glass-blur 那条性能说明针对的是大卡片）。 */
+  background: rgba(20,48,78,.17);
+  -webkit-backdrop-filter: blur(14px) saturate(1.6);
+  backdrop-filter: blur(14px) saturate(1.6);
+  color: var(--accent2, #C8F2FF);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  cursor: pointer;
+  transition: background .18s;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.18);
+}
+.bs-edit:active { background: rgba(40,90,140,.42); }
+.bs-edit.on {
+  background: var(--accent2, #C8F2FF);
+  color: #0A2A44;
+  border-color: transparent;
+}
+
+/* 编辑态：封面上盖一条操作带 */
+.book-card.editing .book-cover::after {
+  content: '';
+  position: absolute; inset: 0;
+  background: rgba(6,18,32,.42);
+  pointer-events: none;
+}
+.book-ops {
+  position: absolute;
+  left: 0; right: 0; bottom: 34%;       /* 压在封面下半部，不挡书名 */
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 0 6px;
+  z-index: 3;
+}
+.bop {
+  width: 100%;
+  height: 26px;
+  border: 1px solid rgba(255,255,255,.34);
+  border-radius: 8px;
+  background: rgba(20,48,78,.72);
+  color: #E8EEF6;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  /* 这层浮在封面上，点它不能顺带触发卡片点击 */
+  position: relative;
+  z-index: 4;
+}
+.bop:active { background: rgba(40,90,140,.85); }
+.bop-del { background: rgba(120,36,36,.78); border-color: rgba(255,140,140,.42); }
+.bop-del:active { background: rgba(160,44,44,.9); }
+
+/* 已置顶的书：封面左上角一个小角标 */
+.book-pin {
+  position: absolute;
+  top: 0; left: 0;
+  z-index: 2;
+  padding: 2px 7px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #0A2A44;
+  background: var(--accent2, #C8F2FF);
+  border-radius: 10px 0 10px 0;
+}
+
+/* ═══════════ 漫画书架 ═══════════ */
+/* ⚠️ 这两个类原来完全没有样式 —— renderComicBookshelf 用的
+   .shelf-item / .shelf-cover 在 CSS 里一个字都没有，
+   所以封面没有任何宽度约束，img 撑成了整屏宽（图二那种巨型封面）。
+   这里按小说书架的尺寸补上：一样的 grid、一样的 3:4 封面。 */
+/* 漫画书架容器就是 .shelf（96px 网格），这里不用再声明 grid，
+   只靠下面 .shelf-item / .shelf-cover 把每个格子撑对尺寸。 */
+.shelf-item { cursor: pointer; position: relative; }
+.shelf-item:active { opacity: .7; }
+.shelf-cover {
+  width: 100%;
+  height: 0;
+  padding-top: 133.33%;        /* 3:4，和小说封面一致 */
+  position: relative;
+  border-radius: 10px;
+  background: linear-gradient(150deg, var(--bg3, #333333), var(--bg2, #2A2A2A));
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--dim, #8A8A8A);
+  display: flex; align-items: center; justify-content: center;
+  word-break: break-all;
+  box-shadow: 0 5px 16px rgba(0,0,0,.3);
+  /* 兜底：万一有源给的图比 3:4 更长，也别越出框 */
+  contain: paint;
+}
+.shelf-cover img {
+  position: absolute;
+  top: 0; left: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;           /* 关键：填满框、裁掉多余，而不是撑成原图宽度 */
+  display: block;
+}
+.shelf-name {
+  margin-top: 7px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--fg, #EDEDED);
+  line-height: 1.35;
+  /* 最多两行，超出打点 */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.shelf-sub {
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--dim, #A9D2F0);
+  opacity: .78;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* ═══════════ 本地页编辑 ═══════════ */
+.dl-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px 4px;
+}
+.dl-bar .hint { flex: 1; min-width: 0; }
+/* 已置顶的那行左上角一个小角标 */
+/* 置顶徽标：贴在封面左上角，不参与这一行的 flex 排布。
+   以前它是行内元素，夹在书名和「阅读」按钮中间，把整行挤歪了。 */
+.dl-pin {
+  position: absolute;
+  top: 3px; left: 3px;
+  z-index: 2;
+  padding: 1px 5px;
+  font-size: 9.5px;
+  line-height: 1.5;
+  font-weight: 700;
+  color: #0A2A44;
+  background: var(--accent2, #C8F2FF);
+  border-radius: 6px;
+  box-shadow: 0 1px 4px rgba(0,0,0,.28);
+  pointer-events: none;
+}
+
+/* ═══════════ 系统卡片：缓存下拉 ═══════════ */
+/* 缓存那一行右边的展开箭头 */
+.mr-arrow {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--accent2, #C8F2FF);
+  opacity: .8;
+  margin-left: 2px;
+  transition: transform .2s;
+  transform-origin: center;
+}
+.mine-row.open .mr-arrow { transform: rotate(180deg); }
+
+/* 下拉区：默认收起，展开时铺开四个子项 */
+.cache-sub {
+  display: none;
+  padding: 2px 14px 8px 14px;
+  border-bottom: 1px solid rgba(255,255,255,.055);
+}
+.cache-sub.show { display: block; }
+
+.cache-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 13px;
+  margin-bottom: 7px;
+  border-radius: 12px;
+  /* 每一项单独一个小玻璃框，和弹层里那些项一个语言 */
+  background: rgba(255,255,255,.075);
+  border: 1px solid rgba(255,255,255,.18);
+}
+.cache-item:last-child { margin-bottom: 0; }
+.cache-item .ci-dot {
+  width: 7px; height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.cache-item .ci-dot.novel { background: #8FD4FF; box-shadow: 0 0 6px rgba(143,212,255,.7); }
+.cache-item .ci-dot.comic { background: #FFC5E0; box-shadow: 0 0 6px rgba(255,197,224,.7); }
+.cache-item .ci-t {
+  flex: 1; min-width: 0;
+  font-size: 14px;
+  color: var(--fg, #EDEDED);
+  letter-spacing: .3px;
+}
+.cache-item .ci-v {
+  flex-shrink: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent2, #C8F2FF);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ═══════════ 存储详情页（缓存 / 下载） ═══════════ */
+.st-ico {
+  /* 没有封面图的时候用文字占位，跟下载页的 list-cover 同尺寸 */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--accent2, #C8F2FF);
+  background: rgba(255,255,255,.10);
+  border: 1px solid rgba(255,255,255,.20);
+  border-radius: 10px;
+}
+.st-size {
+  flex-shrink: 0;
+  margin-right: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent2, #C8F2FF);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ═══════════ 后台下载进度条 ═══════════ */
+/* 贴在底栏上方的一条窄条。刻意用 pointer-events 让大部分区域可穿透，
+   只有「停」按钮可点，这样下载时照样能滑页面、点书。 */
+.dl-bar-float {
+  position: fixed;
+  left: 10px; right: 10px;
+  bottom: calc(74px + var(--safe-bottom, 0px));
+  z-index: 150;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 8px 9px 12px;
+  border-radius: 14px;
+  background: rgba(20,48,78,.82);
+  border: 1px solid rgba(255,255,255,.22);
+  box-shadow: 0 6px 20px rgba(0,0,0,.32);
+}
+
+/* ── 收起态 ──
+   铺满宽度的浮条一定会压住页面底部那排按钮（书籍详情页的
+   「开始阅读 / 看目录 / 加入书架」就是这么被挡住的）。
+   收起时不铺满，只留右下角一个小小的胶囊，点开才展开。
+   胶囊宽高都小、还挪到右边，底部整条中间区域就空出来了。 */
+.dl-bar-float.mini {
+  left: auto; right: 12px;
+  padding: 6px 10px;
+  border-radius: 18px;
+  gap: 6px;
+  max-width: 46vw;
+}
+.dl-bar-float.mini .dlb-track { display: none; }
+.dl-bar-float.mini .dlb-text {
+  font-size: 12px;
+  opacity: .92;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 30vw;
+}
+.dl-bar-float.mini .dlb-stop { display: none; }
+
+/* 收起 / 展开 的小箭头 */
+.dlb-min {
+  flex-shrink: 0;
+  width: 26px; height: 26px;
+  border-radius: 50%;
+  border: 1px solid rgba(255,255,255,.22);
+  background: rgba(255,255,255,.10);
+  color: #fff;
+  font-size: 15px;
+  line-height: 1;
+  display: flex; align-items: center; justify-content: center;
+  padding: 0;
+}
+.dl-bar-float.mini .dlb-min { width: 22px; height: 22px; font-size: 13px; }
+.dlb-main { flex: 1; min-width: 0; }
+.dlb-track {
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255,255,255,.16);
+  overflow: hidden;
+}
+.dlb-fill {
+  height: 100%;
+  width: 0;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #8FD4FF, #C8F2FF);
+  transition: width .3s;
+}
+.dlb-text {
+  margin-top: 5px;
+  font-size: 11.5px;
+  color: #EAF6FF;
+  /* 单本时是一行，多本时会带一个 \n 列出每本的百分比。
+     允许换行但最多两行，超了省略，不把浮条撑高。 */
+  white-space: pre-line;
+  line-height: 1.35;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  text-overflow: ellipsis;
+}
+.dlb-stop {
+  flex-shrink: 0;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 16px;
+  border: 1px solid rgba(255,255,255,.28);
+  background: rgba(150,48,48,.55);
+  color: #FFE8E8;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* ── 存储页里「正在下载」那一行 ──
+   浮条会压住页面底部，所以把实时进度也放一份到这里：
+   「我的 → 系统 → 下载·小说」进来就能看，浮条可以收起不看。 */
+.st-dling { background: rgba(90,169,240,.10); }
+.st-dling-track {
+  margin-top: 5px;
+  height: 4px;
+  border-radius: 2px;
+}
+
+/* 「关于沉书」里的离线文件位置说明。
+   路径要能长按选中复制，所以 user-select 开着、用等宽字体。 */
+.ab-store {
+  margin: 8px 14px 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255,255,255,.07);
+  border: 1px solid rgba(255,255,255,.13);
+  font-size: 11px;
+  line-height: 1.55;
+  color: rgba(255,255,255,.78);
+  word-break: break-all;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.ab-store .ab-path {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  color: #9FD8FF;
+}
+.ab-store .ab-dim { color: rgba(255,255,255,.55); }
+
+/* ── 列表行里的细进度条（本地页 / 下载列表）──
+   显示「已下多少 / 共多少」，比单纯写章数直观。 */
+.row-track {
+  margin-top: 5px;
+  height: 4px;
+  border-radius: 2px;
+}
+
+/* 作者单独一行时的弱化样式，别和进度抢注意力 */
+.list-author {
+  font-size: 11px;
+  opacity: .72;
+  margin-top: 2px;
+}
+
+/* 一行里放「继续 + 清理」两个按钮时，别把文字区挤没 */
+.list-row .list-act + .list-act { margin-left: 6px; }
+
+/* ═══════════ 浮条出现时给内容让位 ═══════════
+   ⚠️ 上一版这里是给 .view 加 padding-bottom，结果把书籍详情页那排
+   按钮整个顶出了屏幕（星稀截图里「续看/看目录/加入书架」全不见了）。
+
+   原因是 .view.active.detail-view 本身是
+   display:flex; flex-direction:column; overflow:hidden 的两段式布局：
+   #detailBox 吃 flex:1 滚动、#detailActs 是固定高度的尾巴。
+   在 .view 上再加 padding，等于把整个 flex 容器撑高，
+   尾巴于是被推到可视区外面 —— 不是被浮条挡住，是根本没渲染在屏内。
+
+   正确做法：只给「可滚动内容」加底部留白，不动容器本身。
+   这样内容能滚到浮条上方，按钮照旧钉在底部。 */
+
+/* 普通列表页：容器本身就是滚动体，直接加内边距即可 */
+body.has-dlbar #view-shelf.view,
+body.has-dlbar #view-downloads.view,
+body.has-dlbar #view-storage.view,
+body.has-dlbar #view-history.view,
+body.has-dlbar #view-updates.view,
+body.has-dlbar #view-search.view {
+  padding-bottom: calc(78px + 62px);
+}
+body.has-dlbar.mini-dlbar #view-shelf.view,
+body.has-dlbar.mini-dlbar #view-downloads.view,
+body.has-dlbar.mini-dlbar #view-storage.view,
+body.has-dlbar.mini-dlbar #view-history.view,
+body.has-dlbar.mini-dlbar #view-updates.view,
+body.has-dlbar.mini-dlbar #view-search.view {
+  padding-bottom: calc(78px + 26px);
+}
+
+/* 详情页：留白加在滚动区上，不能碰容器（否则按钮被顶出屏幕） */
+body.has-dlbar .detail-scroll {
+  padding-bottom: 66px;
+}
+body.has-dlbar.mini-dlbar .detail-scroll {
+  padding-bottom: 30px;
+}
+/* 目录页同理：它是 list + 头部，加在列表容器上 */
+body.has-dlbar #tocList,
+body.has-dlbar #cTocList {
+  padding-bottom: 66px;
+}
+body.has-dlbar.mini-dlbar #tocList,
+body.has-dlbar.mini-dlbar #cTocList {
+  padding-bottom: 30px;
+}
+
+/* 阅读页和漫画阅读页不要留白（全屏沉浸，浮条进不去） */
+body.has-dlbar #view-read.view,
+body.has-dlbar #view-comic-read.view {
+  padding-bottom: calc(78px + var(--safe-bottom, 0px));
+}
