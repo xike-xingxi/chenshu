@@ -2512,7 +2512,7 @@
     var MD = {
         api: 'https://api.mangadex.org',
         upload: 'https://uploads.mangadex.org',
-        ua: 'YuShu/3.2.9 (https://github.com/xike/yushu)',
+        ua: 'YuShu/1.0.32 (https://github.com/xike/yushu)',
         // 界面语言 → 优先取哪个翻译语种
         lang: 'zh'
     };

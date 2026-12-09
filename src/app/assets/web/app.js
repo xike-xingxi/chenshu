@@ -3725,12 +3725,15 @@
                 if (!done) { done = true; res({ ok: false, error: 'timeout' }); }
             }, 30000);
             try {
-                NativeBridge.saveImg(JSON.stringify(args), function (r) {
+                callNative('saveImg', args, function (r) {
                     if (done) return;
                     done = true;
                     clearTimeout(timer);
-                    var o = null;
-                    try { o = JSON.parse(r); } catch (e) { o = null; }
+                    var o = r || null;
+                    // callNative 回调已是对象；兼容字符串返回值
+                    if (typeof o === 'string') {
+                        try { o = JSON.parse(o); } catch (e) { o = null; }
+                    }
                     if (o && o.ok && o.path) {
                         // 只留文件名，路径是固定的，回读时重新拼
                         var parts = String(o.path).split('/');

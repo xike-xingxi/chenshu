@@ -1,15 +1,15 @@
 # 沉书 APP
 
-小说 + 漫画阅读器。包名 `com.xike.yushu`，当前版本 **3.3.1**（versionCode 95）。
+小说 + 漫画阅读器。包名 `com.xike.yushu`，当前版本 **1.0.32**（versionCode 132，以 AndroidManifest 为准）。
 
 ## 目录
 
 ```
 沉书APP/
-├── 沉书-3.3.1.apk              唯一安装包本体（构建后自动归位到这里）
-├── 沉书-3.3.1-测试报告.md
-├── 沉书-3.3.1-严重缺陷修复提示词.md
-├── 沉书-3.3.1-中等缺陷修复提示词.md
+├── 沉书-1.0.32.apk              唯一安装包本体（构建后自动归位到这里）
+├── 沉书-1.0.32-测试报告.md
+├── 沉书-1.0.32-严重缺陷修复提示词.md
+├── 沉书-1.0.32-中等缺陷修复提示词.md
 └── src/                        源码（完整可编译）
     ├── build.sh                打包脚本
     ├── keystore.jks            签名密钥（口令见 src/.signing，不入库）
@@ -36,11 +36,13 @@ bash build.sh
 ⚠️ 全盘只留这一份。`build.sh` 打完包会把 `src/build/` 里的成品挪上来，
 并清掉 `Download/` 里的同前缀包 —— 不会再出现同一份躺在多个地方的情况。
 
-## 改版本号要动三处
+## 改版本号要动五处
 
 1. `src/app/AndroidManifest.xml` → `versionCode` / `versionName`
 2. `src/build.sh` → `VERSION_CODE` / `VERSION_NAME`
 3. `src/app/assets/web/app.js` → `var APP_VER`
+4. `src/app/assets/web/engine.js` → `MD.ua` 里的版本号
+5. `src/app/java/com/xike/yushu/MainActivity.java` → `MD_UA` 里的版本号
 
 ## 两个 seed 文件是构建产物
 

@@ -1284,6 +1284,16 @@ public class Bridge {
         return s.replaceAll("[^A-Za-z0-9_\\-]", "_");
     }
 
+    /** 导出文件名专用：只替换路径非法字符与控制字符，保留中文书名 */
+    private static String fileNameSafe(String s) {
+        if (s == null) return "book";
+        String r = s.replaceAll("[/\\\\:*?\"<>|\\p{Cntrl}]", "_");
+        r = r.trim();
+        while (r.startsWith(".")) r = r.substring(1).trim();
+        while (r.endsWith(".")) r = r.substring(0, r.length() - 1).trim();
+        return r.length() == 0 ? "book" : r;
+    }
+
     /** 把整本书的章节正文写盘，前端传 JSON：{bookId, chapters:[{title,text}]} */
     @JavascriptInterface
     public void saveBook(String argsJson, String cb) {
@@ -1313,8 +1323,10 @@ public class Bridge {
             if (!f.exists()) return "";
             byte[] b = new byte[(int) f.length()];
             java.io.FileInputStream fi = new java.io.FileInputStream(f);
-            fi.read(b);
+            int off = 0, n;
+            while (off < b.length && (n = fi.read(b, off, b.length - off)) > 0) off += n;
             fi.close();
+            if (off < b.length) return "";
             return new String(b, "UTF-8");
         } catch (Throwable t) {
             return "";
@@ -1565,12 +1577,12 @@ public class Bridge {
             //  任何安卓版本都能用，存到哪儿由他决定）。
             File d = new File(storeRoot(), "导出");
             if (!d.exists()) d.mkdirs();
-            File f = new File(d, safe(name) + ".txt");
+            File f = new File(d, fileNameSafe(name) + ".txt");
             FileOutputStream fo = new FileOutputStream(f);
             fo.write(content.getBytes("UTF-8"));
             fo.close();
 
-            final String filename = safe(name) + ".txt";
+            final String filename = fileNameSafe(name) + ".txt";
 
             if (act == null) {
                 // 没有 Activity（理论上不会）就退回老行为
@@ -1632,7 +1644,11 @@ public class Bridge {
 
     @JavascriptInterface
     public String appVersion() {
-        return "1.0.0";
+        try {
+            return ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName;
+        } catch (Throwable t) {
+            return "unknown";
+        }
     }
 
     /**

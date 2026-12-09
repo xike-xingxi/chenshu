@@ -12,6 +12,9 @@ OUT=build
 PKG=com.xike.yushu
 MIN_SDK=21
 TARGET_SDK=33
+# 改版本号要同步五处：1) app/AndroidManifest.xml 2) 这里 VERSION_NAME/VERSION_CODE
+# 3) app/assets/web/app.js 的 APP_VER 4) app/assets/web/engine.js 的 MD.ua
+# 5) app/java/com/xike/yushu/MainActivity.java 的 MD_UA（后两处 UA 必须与版本号一致）
 VERSION_NAME=1.0.32
 VERSION_CODE=132
 

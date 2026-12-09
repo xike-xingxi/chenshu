@@ -135,8 +135,10 @@ public class MainActivity extends Activity {
             s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         }
         // 让网页自己处理安全区
+        // WebView 调试只在 debuggable 构建开启，正式包关闭，避免本地数据被 DevTools 读出
         if (Build.VERSION.SDK_INT >= 19) {
-            WebView.setWebContentsDebuggingEnabled(true);
+            WebView.setWebContentsDebuggingEnabled(
+                    (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0);
         }
 
         // WebView 透明：网页绘制出来之前，透出来的是底下那张启动图。
@@ -418,7 +420,7 @@ public class MainActivity extends Activity {
 
     /** MangaDex 要的非浏览器 UA，必须和 engine.js 里的 MD.ua 保持一致 */
     private static final String MD_UA =
-            "YuShu/3.0.0 (https://github.com/xike/yushu)";
+            "YuShu/1.0.32 (https://github.com/xike/yushu)";
 
     /**
      * 抓 MangaDex 的图。它不看 Referer，只看 UA ——
