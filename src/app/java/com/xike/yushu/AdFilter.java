@@ -8,6 +8,8 @@ import java.util.regex.Pattern;
  *
  * 判定原则：宁可漏，不可错杀。所以只匹配“明确的站点推广语”，
  * 不匹配“本章完”“未完待续”这类可能属于作者正文的句子。
+ *
+ * 与网页层 engine.js 的 AD_RE/isAd 互为镜像，改一处必须同步另一处。
  */
 public final class AdFilter {
 

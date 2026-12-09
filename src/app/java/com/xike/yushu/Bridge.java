@@ -585,6 +585,7 @@ public class Bridge {
             callback(cb, errJson(t));
             return;
         }
+        if (!urlAllowed(url, false)) { callback(cb, "{\"ok\":false,\"error\":\"blocked url\"}"); return; }
         if (act == null) { callback(cb, "{\"ok\":false,\"error\":\"no activity\"}"); return; }
 
         ui.post(new Runnable() {
@@ -666,6 +667,7 @@ public class Bridge {
             return;
         }
         if (url.length() == 0) { callback(cb, "{\"ok\":false,\"error\":\"no url\",\"body\":\"\"}"); return; }
+        if (!urlAllowed(url, false)) { callback(cb, "{\"ok\":false,\"error\":\"blocked url\",\"body\":\"\"}"); return; }
         final String fUrl = url, fSel = sel;
         ui.post(new Runnable() {
             @Override public void run() {
@@ -698,6 +700,7 @@ public class Bridge {
             callback(cb, errJson(t));
             return;
         }
+        if (!urlAllowed(url, true)) { callback(cb, "{\"ok\":false,\"code\":0,\"error\":\"blocked url\",\"body\":\"\"}"); return; }
         final String fUrl = url, fRef = referer, fData = postData, fCk = cookie, fUa = ua;
         final String host = hostOf(url);
         poolFor(host).execute(new Runnable() {
@@ -768,6 +771,12 @@ public class Bridge {
                     if (loc != null && loc.length() > 0) {
                         String next = loc.startsWith("http") ? loc
                                 : new URL(u, loc).toString();
+                        if (!urlAllowed(next, true)) {
+                            JSONObject ro = new JSONObject();
+                            ro.put("ok", false); ro.put("code", 0);
+                            ro.put("error", "blocked url"); ro.put("body", "");
+                            return ro.toString();
+                        }
                         ref = cur;
                         cur = next;
                         c.disconnect();
@@ -801,11 +810,27 @@ public class Bridge {
     }
 
     private static String errJson(Throwable t) {
+        // P2-11：只回错误类别/简短代号，不把异常类名+原始 message 甩给用户；
+        // 文案统一由 JS 侧 errText/netError 映射。业务代码用短消息构造的
+        // Throwable（如 "http 404"、"no url"）是刻意给前端的代号，原样保留。
         try {
             JSONObject o = new JSONObject();
             o.put("ok", false);
             o.put("code", 0);
-            o.put("error", t.getClass().getSimpleName() + ": " + String.valueOf(t.getMessage()));
+            String err;
+            if (t instanceof java.net.SocketTimeoutException) err = "timeout";
+            else if (t instanceof java.net.UnknownHostException
+                    || t instanceof java.net.MalformedURLException
+                    || t instanceof java.net.ConnectException
+                    || t instanceof java.io.IOException) err = "network";
+            else if (t instanceof org.json.JSONException) err = "bad-data";
+            else {
+                String m = t == null ? null : t.getMessage();
+                if (m != null && m.length() > 0 && m.length() <= 40
+                        && m.matches("[A-Za-z0-9 _\\-\\.]+")) err = m;
+                else err = "unknown";
+            }
+            o.put("error", err);
             o.put("body", "");
             return o.toString();
         } catch (Throwable e) {
@@ -1150,8 +1175,72 @@ public class Bridge {
     public boolean hasAllFilesAccess() {
         try {
             if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
-            return true;   // 10 及以下有 WRITE_EXTERNAL_STORAGE 就够
+            // 10 及以下如实查 WRITE 是否已授予，与 canWritePublic 共用逻辑，
+            // 不能恒返回 true，否则「关于」页会误报已授权（P1-8）
+            return canWritePublic();
         } catch (Throwable t) { return false; }
+    }
+
+    /** 释放线程池与隐藏抓取器，由 MainActivity.onDestroy 调用（P1-5） */
+    public void close() {
+        try {
+            synchronized (pools) {
+                for (ExecutorService p : pools.values()) {
+                    try { p.shutdownNow(); } catch (Throwable ignored) {}
+                }
+                pools.clear();
+            }
+        } catch (Throwable ignored) {}
+        try { if (warmPool != null) { warmPool.shutdownNow(); warmPool = null; } } catch (Throwable ignored) {}
+        try { if (grabber != null) { grabber.destroy(); grabber = null; } } catch (Throwable ignored) {}
+        try { if (wl != null && wl.isHeld()) wl.release(); } catch (Throwable ignored) {}
+    }
+
+    // ── P0-5 安全子集：只允许 http/https，禁止 loopback/私有/链路本地地址 ──
+    // 不做完整域名白名单（会限制加书源开放性，属待决策 D1）。
+    private static boolean isBadHostLiteral(String host) {
+        if (host == null || host.length() == 0) return true;
+        String h = host.toLowerCase();
+        if ("localhost".equals(h) || h.endsWith(".localhost")) return true;
+        // IPv4 字面量按网段判断
+        String[] parts = h.split("\\.");
+        if (parts.length == 4) {
+            try {
+                int a = Integer.parseInt(parts[0]), b = Integer.parseInt(parts[1]);
+                if (a == 127 || a == 10 || a == 0) return true;
+                if (a == 172 && b >= 16 && b <= 31) return true;
+                if (a == 192 && b == 168) return true;
+                if (a == 169 && b == 254) return true;
+            } catch (Throwable ignored) {}
+        }
+        if (h.indexOf(':') >= 0) { // IPv6 字面量：回环/链路本地/唯一本地一律拒
+            if ("::1".equals(h) || h.startsWith("fe8") || h.startsWith("fe9")
+                    || h.startsWith("fea") || h.startsWith("feb")
+                    || h.startsWith("fc") || h.startsWith("fd")) return true;
+        }
+        return false;
+    }
+
+    private static boolean urlAllowed(String url, boolean resolveDns) {
+        try {
+            if (url == null) return false;
+            java.net.URL u = new java.net.URL(url);
+            String proto = u.getProtocol();
+            if (!"http".equals(proto) && !"https".equals(proto)) return false;
+            String host = u.getHost();
+            if (isBadHostLiteral(host)) return false;
+            if (resolveDns) {
+                java.net.InetAddress[] addrs = java.net.InetAddress.getAllByName(host);
+                for (int i = 0; i < addrs.length; i++) {
+                    java.net.InetAddress ad = addrs[i];
+                    if (ad.isLoopbackAddress() || ad.isAnyLocalAddress()
+                            || ad.isLinkLocalAddress() || ad.isSiteLocalAddress()) return false;
+                }
+            }
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     /**
@@ -1402,8 +1491,21 @@ public class Bridge {
             String bookId;
             try { bookId = new JSONObject(argsJson).optString("bookId", "unknown"); }
             catch (Throwable t) { bookId = argsJson; }
-            File dir = bookDir(bookId);
-            deleteTree(dir);
+            // P1-1：用户显式删除时，三个已知存储根下的同 id 副本一起删，
+            // 否则 listBooks 的合并读取会让旧副本「复活」。
+            // 注意这不影响 migrateLegacy「迁移不删旧」的刻意设计——那是自动迁移，
+            // 这里是用户明确点的删除。
+            File[] roots = new File[]{ storeRoot(), legacyPrivateDir(),
+                    legacyPublicDir(), candidateOldFiles() };
+            java.util.HashSet<String> donePaths = new java.util.HashSet<String>();
+            for (int i = 0; i < roots.length; i++) {
+                if (roots[i] == null) continue;
+                File d = new File(new File(roots[i], "books"), safe(bookId));
+                String p = d.getAbsolutePath();
+                if (donePaths.contains(p)) continue;
+                donePaths.add(p);
+                deleteTree(d);
+            }
             JSONObject o = new JSONObject();
             o.put("ok", true);
             callback(cb, o.toString());
@@ -1672,6 +1774,7 @@ public class Bridge {
             int imgIdx = a.optInt("imgIdx", 0);
             String referer = a.optString("referer", "");
             if (url.length() == 0) { callback(cb, errJson(new Throwable("no url"))); return; }
+            if (!urlAllowed(url, true)) { callback(cb, errJson(new Throwable("blocked url"))); return; }
 
             File dir = new File(bookDir(bookId), "img");
             if (!dir.exists()) dir.mkdirs();
@@ -1706,18 +1809,32 @@ public class Bridge {
             FileOutputStream fo = new FileOutputStream(tmp);
             byte[] buf = new byte[16384];
             int n, total = 0;
+            boolean tooBig = false;
+            final int MAX_IMG_BYTES = 20 * 1024 * 1024;   // P1-9：单图上限 20MB
             while ((n = in.read(buf)) > 0) {
-                fo.write(buf, 0, n);
                 total += n;
+                if (total > MAX_IMG_BYTES) { tooBig = true; break; }
+                fo.write(buf, 0, n);
             }
             fo.flush();
             fo.close();
             in.close();
             conn.disconnect();
+            if (tooBig) {
+                tmp.delete();
+                callback(cb, errJson(new Throwable("image too large")));
+                return;
+            }
             // 空文件说明抓失败了，别留垃圾
             if (total < 64) {
                 tmp.delete();
                 callback(cb, errJson(new Throwable("empty body")));
+                return;
+            }
+            // P1-9：按魔数确认真是图片，HTML 验证/错误页不能当图存下
+            if (!isImageFile(tmp)) {
+                tmp.delete();
+                callback(cb, errJson(new Throwable("not image")));
                 return;
             }
             if (f.exists()) f.delete();
@@ -1730,6 +1847,27 @@ public class Bridge {
             callback(cb, o.toString());
         } catch (Throwable t) {
             callback(cb, errJson(t));
+        }
+    }
+
+    /** 按文件头魔数判断 JPEG/PNG/GIF/WebP */
+    private static boolean isImageFile(File f) {
+        java.io.FileInputStream fi = null;
+        try {
+            fi = new java.io.FileInputStream(f);
+            byte[] h = new byte[12];
+            int n = fi.read(h);
+            if (n < 4) return false;
+            if ((h[0] & 0xFF) == 0xFF && (h[1] & 0xFF) == 0xD8 && (h[2] & 0xFF) == 0xFF) return true; // JPEG
+            if ((h[0] & 0xFF) == 0x89 && h[1] == 'P' && h[2] == 'N' && h[3] == 'G') return true;       // PNG
+            if (h[0] == 'G' && h[1] == 'I' && h[2] == 'F' && h[3] == '8') return true;                 // GIF
+            if (n >= 12 && h[0] == 'R' && h[1] == 'I' && h[2] == 'F' && h[3] == 'F'
+                    && h[8] == 'W' && h[9] == 'E' && h[10] == 'B' && h[11] == 'P') return true;       // WebP
+            return false;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            if (fi != null) try { fi.close(); } catch (Throwable ignored) {}
         }
     }
 

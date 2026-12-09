@@ -46,6 +46,9 @@ public class WebGrabber {
 
     private String curUrl, curCb, curSel;
     private int tries = 0;
+    /** P1-4：单任务总超时，避免页面永不 finish 时队列永久堵死 */
+    private static final long TASK_TIMEOUT_MS = 30000;
+    private Runnable timeoutTask = null;
 
     public WebGrabber(ViewGroup host, Bridge bridge) {
         this.host = host;
@@ -82,6 +85,28 @@ public class WebGrabber {
                 ui.postDelayed(new Runnable() {
                     @Override public void run() { probe(); }
                 }, 320);
+            }
+
+            @android.annotation.TargetApi(23)
+            @Override public void onReceivedError(WebView v,
+                    android.webkit.WebResourceRequest req,
+                    android.webkit.WebResourceError err) {
+                // P1-4：主框架加载失败直接判失败并释放队列，别等总超时
+                try {
+                    if (req != null && !req.isForMainFrame()) return;
+                } catch (Throwable ignored) {}
+                if (curUrl != null) {
+                    finishWith("{\"ok\":false,\"error\":\"load-error\",\"body\":\"\"}");
+                }
+            }
+
+            @SuppressWarnings("deprecation")
+            @Override public void onReceivedError(WebView v, int errorCode,
+                    String description, String failingUrl) {
+                // API <23 走这个老回调，语义同上
+                if (curUrl != null) {
+                    finishWith("{\"ok\":false,\"error\":\"load-error\",\"body\":\"\"}");
+                }
             }
         });
 
@@ -141,6 +166,7 @@ public class WebGrabber {
     }
 
     private void finishWith(String payload) {
+        if (timeoutTask != null) { ui.removeCallbacks(timeoutTask); timeoutTask = null; }
         String cb = curCb;
         curUrl = null;
         curCb = null;
@@ -167,6 +193,16 @@ public class WebGrabber {
         curCb = job[1];
         curSel = job.length > 2 ? job[2] : null;
         tries = 0;
+        // P1-4：挂总超时，到点强制失败并 pump 下一个
+        if (timeoutTask != null) ui.removeCallbacks(timeoutTask);
+        timeoutTask = new Runnable() {
+            @Override public void run() {
+                if (curUrl != null) {
+                    finishWith("{\"ok\":false,\"error\":\"timeout\",\"body\":\"\"}");
+                }
+            }
+        };
+        ui.postDelayed(timeoutTask, TASK_TIMEOUT_MS);
         ensure();
         try {
             wv.loadUrl(curUrl);
@@ -246,6 +282,10 @@ public class WebGrabber {
 
     /** 页面销毁时清理 */
     public void destroy() {
+        if (timeoutTask != null) { ui.removeCallbacks(timeoutTask); timeoutTask = null; }
+        synchronized (queue) { queue.clear(); }
+        busy = false;
+        curUrl = null; curCb = null; curSel = null;
         try {
             if (wv != null) {
                 wv.setVisibility(View.GONE);

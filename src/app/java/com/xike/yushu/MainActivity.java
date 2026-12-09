@@ -265,11 +265,24 @@ public class MainActivity extends Activity {
 
     java.io.File cacheFileFor(String url) {
         if (imgCacheDir == null) {
-            imgCacheDir = new java.io.File(getCacheDir(), "imgv1");
+            // P1-3：目录升到 imgv2，旧 imgv1 缓存自然失效（不再读取）
+            imgCacheDir = new java.io.File(getCacheDir(), "imgv2");
             if (!imgCacheDir.exists()) imgCacheDir.mkdirs();
         }
-        String h = Integer.toHexString(url.hashCode()) + "_"
-                 + Integer.toHexString((url + "#" + url.length()).hashCode());
+        // P1-3：文件名改 SHA-256 前 16 字节 hex，避免 32 位 hashCode 碰撞串封面
+        String h;
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] d = md.digest((url + "#" + url.length()).getBytes("UTF-8"));
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 16 && i < d.length; i++) {
+                sb.append(String.format("%02x", d[i] & 0xFF));
+            }
+            h = sb.toString();
+        } catch (Throwable t) {
+            h = Integer.toHexString(url.hashCode()) + "_"
+                    + Integer.toHexString((url + "#" + url.length()).hashCode());
+        }
         return new java.io.File(imgCacheDir, h);
     }
 
@@ -391,60 +404,11 @@ public class MainActivity extends Activity {
                 || u.indexOf("://uploads.mangadex.org/") >= 0;
     }
 
-    /**
-     * 补 Referer 抓图。
-     * 为什么必须自己抓：WebView 从 file:// 加载，图片请求带出去的 Referer
-     * 是 file:///android_asset/...，漫画 CDN 见到非站内来源就回占位图。
-     * shouldInterceptRequest 里我们能指定任意请求头，绕开这个限制。
-     */
-    private WebResourceResponse fetchImage(String url) {
-        HttpURLConnection c = null;
-        try {
-            c = (HttpURLConnection) new java.net.URL(url).openConnection();
-            c.setConnectTimeout(12000);
-            c.setReadTimeout(20000);
-            c.setRequestProperty("User-Agent", UA);
-            c.setRequestProperty("Referer", "https://godamh.com/");
-            c.setRequestProperty("Accept", "image/webp,image/*,*/*;q=0.8");
-            int code = c.getResponseCode();
-            if (code < 200 || code >= 400) return null;
-            String ct = c.getContentType();
-            if (ct == null || ct.length() == 0) ct = "image/webp";
-            return new WebResourceResponse(ct, c.getContentEncoding(),
-                    c.getInputStream());
-        } catch (Throwable t) {
-            if (c != null) c.disconnect();
-            return null;
-        }
-    }
+    // P2-1：原 fetchImage()/fetchMangaDexImage() 已被 fetchAndCache 取代且无调用方，已删除。
 
     /** MangaDex 要的非浏览器 UA，必须和 engine.js 里的 MD.ua 保持一致 */
     private static final String MD_UA =
             "YuShu/1.0.32 (https://github.com/xike/yushu)";
-
-    /**
-     * 抓 MangaDex 的图。它不看 Referer，只看 UA ——
-     * 浏览器 UA 会被挡成挑战页，所以必须换成 MD_UA。
-     */
-    private WebResourceResponse fetchMangaDexImage(String url) {
-        HttpURLConnection c = null;
-        try {
-            c = (HttpURLConnection) new java.net.URL(url).openConnection();
-            c.setConnectTimeout(12000);
-            c.setReadTimeout(20000);
-            c.setRequestProperty("User-Agent", MD_UA);
-            c.setRequestProperty("Accept", "image/webp,image/*,*/*;q=0.8");
-            int code = c.getResponseCode();
-            if (code < 200 || code >= 400) return null;
-            String ct = c.getContentType();
-            if (ct == null || ct.length() == 0) ct = "image/jpeg";
-            return new WebResourceResponse(ct, c.getContentEncoding(),
-                    c.getInputStream());
-        } catch (Throwable t) {
-            if (c != null) c.disconnect();
-            return null;
-        }
-    }
 
     private static final String UA =
             "Mozilla/5.0 (Linux; Android 11; SM-G975F) AppleWebKit/537.36 " +
@@ -485,11 +449,22 @@ public class MainActivity extends Activity {
     @Override
     public boolean onKeyDown(int code, KeyEvent e) {
         if (code == KeyEvent.KEYCODE_BACK && web != null) {
+            // P1-6：JS 回调 300ms 不回来（渲染进程卡死/被回收）就按未处理兜底 finish，
+            // 不能让返回键彻底失效。正常路径仍完全走 JS 的 __onBack 结果。
+            final boolean[] answered = new boolean[]{false};
+            final android.os.Handler backHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+            backHandler.postDelayed(new Runnable() {
+                @Override public void run() {
+                    if (!answered[0] && !isFinishing()) finish();
+                }
+            }, 300);
             web.evaluateJavascript(
                     "(function(){try{return window.__onBack&&window.__onBack()?'1':'0'}catch(e){return '0'}})()",
                     new android.webkit.ValueCallback<String>() {
                         @Override
                         public void onReceiveValue(String value) {
+                            answered[0] = true;
+                            backHandler.removeCallbacksAndMessages(null);
                             if (value == null || !value.contains("1")) {
                                 finish();
                             }
@@ -540,6 +515,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         setDownloadForeground(false);
+        // P1-5：释放 Bridge 的线程池与隐藏抓取器，避免 Activity 重建后残留
+        if (bridge != null) {
+            try { bridge.close(); } catch (Throwable ignored) {}
+            bridge = null;
+        }
         if (web != null) {
             web.removeJavascriptInterface("NativeBridge");
             web.destroy();

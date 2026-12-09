@@ -241,8 +241,8 @@
         // 阅读页是满屏自己一套上下栏的，全局底栏浮在上面会挡住「上一章/目录/下一章」。
         // ⚠️ 同样必须包含 comic-read —— 漏了它，漫画阅读页的「上一话/目录/下一话」
         // 就被浮起的 tabbar 压住，还会被挤出可视区（截图里那三颗按钮掉到下面）。
-        var tb = $('tabbar');
-        if (tb) tb.style.display = isReading ? 'none' : 'flex';
+        var tabbarEl = $('tabbar');
+        if (tabbarEl) tabbarEl.style.display = isReading ? 'none' : 'flex';
         var bd = $('btnDrawer'); if (bd) bd.style.display = 'none';
         if (VIEW_TITLE[name]) setTitle(VIEW_TITLE[name]);
         // 侧边栏高亮当前页
@@ -1985,11 +1985,42 @@
         if (b) {
             var sb = findShelfBook(b.url, b);
             if (sb) {
-                sb.progress = { ci: S.chapterIndex, t: Date.now() };
+                // P1-7：同章重进时保留已存的滚动比例，渲染后恢复（见下面）
+                var prevRatio = (sb.progress && sb.progress.ci === S.chapterIndex
+                        && typeof sb.progress.scrollRatio === 'number')
+                        ? sb.progress.scrollRatio : 0;
+                sb.progress = { ci: S.chapterIndex, t: Date.now(), scrollRatio: prevRatio };
                 LS.set('shelf', S.shelf);
+                if (prevRatio > 0 && !pendingChapterTail) {
+                    requestAnimationFrame(function () {
+                        var box2 = document.querySelector('.read-scroll');
+                        if (!box2) return;
+                        var max2 = box2.scrollHeight - box2.clientHeight;
+                        if (max2 > 0) box2.scrollTop = Math.round(prevRatio * max2);
+                    });
+                }
             }
             pushHistory(b, S.chapterIndex, title);
         }
+    }
+
+    // P1-7：滚动时把当前位置按比例记进 progress（节流，避免逐像素写 storage）
+    var _scrollSaveAt = 0;
+    function saveScrollProgress() {
+        var now = Date.now();
+        if (now - _scrollSaveAt < 400) return;
+        _scrollSaveAt = now;
+        try {
+            var box = document.querySelector('.read-scroll');
+            if (!box || !S.book) return;
+            var max = box.scrollHeight - box.clientHeight;
+            if (max <= 0) return;
+            var sb2 = findShelfBook(S.book.url, S.book);
+            if (!sb2) return;
+            sb2.progress = { ci: S.chapterIndex, t: Date.now(),
+                             scrollRatio: box.scrollTop / max };
+            LS.set('shelf', S.shelf);
+        } catch (e) {}
     }
 
     // 老 WebView 不支持 CSS 变量，主题/字号直接写内联样式
@@ -2693,6 +2724,13 @@
         var pth = el('div', 'ab-path', info.books || '');
         box.appendChild(pth);
 
+        // 书源目录路径也常驻显示，别只靠 openSrcDir 的 5 秒 toast，
+        // 用户照着这个路径放 .json 书源文件即可（路径与 sourceDir() 一致，
+        // 这里只拼路径字符串、不调 sourceDirPath()，避免打开关于页就建空目录）
+        box.appendChild(el('div', 'ab-dim', '书源文件放在（把 .json 书源放进这个目录）'));
+        box.appendChild(el('div', 'ab-path',
+            '/storage/emulated/0/可APP/沉书APP/书源'));
+
         // 老位置还有东西就摆出来 —— 升级后数据「消失」时，
         // 至少能一眼看到它是不是还躺在旧目录里，不用瞎猜。
         if (info.legacyCount > 0) {
@@ -3075,6 +3113,14 @@
     function bindReaderTaps() {
         var body = $('readBody');
         if (!body) return;
+        // P1-7：滚动时持续保存 scrollRatio（只挂一次）
+        try {
+            var scEl = document.querySelector('.read-scroll');
+            if (scEl && !scEl.__scrollSaveBound) {
+                scEl.__scrollSaveBound = true;
+                scEl.addEventListener('scroll', saveScrollProgress);
+            }
+        } catch (e) {}
         body.onclick = function (e) {
             // 菜单开着的时候，点正文只负责收起来。
             // ⚠️ 不能只看顶栏是否 hidden —— 进阅读页时顶栏默认是显示的，
@@ -3283,6 +3329,22 @@
         if (Date.now() - it.t > 6 * 3600 * 1000) return null;   // 6 小时过期
         return it.list;
     }
+    // P1-14：LS.set 失败（配额满）时淘汰最旧一条重试一次，仍失败留日志痕迹，
+    // 不能再静默吞掉——否则表现为目录每次重拉、预缓存永不命中却查不出原因。
+    function lsSetWithRetry(key, all) {
+        if (LS.set(key, all)) return true;
+        var keys = Object.keys(all);
+        if (keys.length) {
+            keys.sort(function (a, b) {
+                var ta = (all[a] && all[a].t) || 0, tb2 = (all[b] && all[b].t) || 0;
+                return ta - tb2;
+            });
+            delete all[keys[0]];
+            if (LS.set(key, all)) return true;
+        }
+        try { console.log('[chenshu] cache write failed, quota full: ' + key); } catch (e) {}
+        return false;
+    }
     function setCache(url, list) {
         var all = LS.get(CACHE_KEY, {});
         all[CACHE_VER + '|' + url] = { t: Date.now(), list: list };
@@ -3292,7 +3354,7 @@
             keys.sort(function (a, b) { return all[a].t - all[b].t; });
             for (var i = 0; i < keys.length - 10; i++) delete all[keys[i]];
         }
-        LS.set(CACHE_KEY, all);
+        lsSetWithRetry(CACHE_KEY, all);
     }
 
     // 离线整本存在原生文件系统
@@ -3452,7 +3514,7 @@
                 for (var i = 0; i < drop.length; i++) delete one[drop[i]];
             }
             all[bookId] = one;
-            LS.set(PRE_KEY, all);
+            lsSetWithRetry(PRE_KEY, all);
         } catch (e) {}
     }
     function preGet(bookId, idx) {
@@ -3906,7 +3968,10 @@
         }
 
         return doChapter(0).then(function () {
-            state.done = true;
+            // P2-5：区分完整/部分完成，不能缺话也无条件标 done=true
+            state.failedChs = failed.slice();
+            state.partial = failed.length > 0;
+            state.done = failed.length === 0;
             state.curCh = total;
             state.finishedAt = Date.now();
             delete dlComicRunning[bookId];
@@ -4657,12 +4722,16 @@
                 if (S.dlJob === job) S.dlJob = activeJobs()[0] || null;
                 pumpQueue();      // 腾出一个位置，把排队的拉起来
                 sb.offline = true;
+                // P2-6：区分完整/部分失败，不能失败了也标成完整完成
+                sb.offlineComplete = (job.fail === 0);
+                sb.offlinePartial = (job.fail > 0);
                 LS.set('shelf', S.shelf);
                 renderShelf();
                 renderDownloads();
                 renderDrawerCounts();
                 renderDlBar();
-                var msg = '《' + b.name + '》下载完成：成功 ' + (job.done - job.fail) + ' 章';
+                var msg = '《' + b.name + '》' + (job.fail ? '下载结束（部分失败）' : '下载完成')
+                        + '：成功 ' + (job.done - job.fail) + ' 章';
                 if (job.fail) {
                     msg += '，失败 ' + job.fail + ' 章';
                     // 全失败 / 大面积失败时，把真实原因带出来。
@@ -6468,10 +6537,13 @@
 
         // 第四颗：整本下载。已完成就显示占用，下载中显示进度，随时能停。
         var dlOne = dlComicGet(key);
-        if (dlOne && dlOne.done) {
+        if (dlOne && (dlOne.done || dlOne.partial)) {
             var b4 = el('button', 'btn dl-done', '已下载' + (dlOne.failedChs && dlOne.failedChs.length
                 ? '（缺' + dlOne.failedChs.length + '）' : ''));
-            b4.onclick = function () { toast('已经全部下好了，断网也能看'); };
+            b4.onclick = function () {
+                toast(dlOne.partial ? ('下载完成，但缺 ' + (dlOne.failedChs ? dlOne.failedChs.length : 0) + ' 话，可重新下载补齐')
+                                    : '已经全部下好了，断网也能看');
+            };
             btns.push(b4);
         } else if (dlOne && !dlOne.done) {
             var b4b = el('button', 'btn dl-ing',
